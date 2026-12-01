@@ -1,0 +1,326 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/open-telemetry/weaver/refs/heads/main/schemas/semconv.schema.json
+# ==============================================================================
+# DICCIONARIO DE AUDITORÍA REGULATORIA Y SEGURIDAD (PCI-DSS v4.0 Req. 10 / SOX)
+# ==============================================================================
+# Alineado con Dynatrace Semantic Dictionary (namespace audit.*), PCI-DSS v4.0 Req. 10.2.2
+# (identidad, tipo de evento, fecha/hora, resultado, origen y recurso afectado) y OCSF.
+# Destino principal: Azure Storage Account (inmutable / WORM) y respaldo SIEM.
+
+groups:
+  - id: registry.bank.audit
+    type: attribute_group
+    brief: >-
+      Atributos obligatorios para pistas de auditoría regulatoria, control de accesos
+      privilegiados, cambios de configuración y cumplimiento PCI-DSS / SOX / regulador local.
+    attributes:
+      - id: audit.identity
+        type: string
+        stability: stable
+        brief: >-
+          Identidad del actor (usuario corporativo, Service Principal, Managed Identity o
+          ID de operador RACF) que ejecutó la acción auditada.
+        note: >-
+          Alineado directamente con el campo audit.identity del Dynatrace Semantic Dictionary
+          y exigido por PCI-DSS Req. 10.2.2 (Identificación de usuario).
+        examples:
+          - "usr_operador_4412"
+          - "spn:aks-pagos-workload-prod"
+          - "RACF:OPER01A"
+        annotations:
+          data_classification: internal
+          pii: false
+          pci_dss_scope: true
+          pci_dss_req: "10.2.2"
+          redaction_strategy: none
+          dynatrace_alignment: audit.identity
+
+      - id: audit.identity_type
+        type:
+          members:
+            - id: human_user
+              value: human_user
+              brief: Colaborador o administrador del banco autenticado vía Entra ID / LDAP / RACF.
+              stability: stable
+            - id: service_principal
+              value: service_principal
+              brief: Identidad técnica de aplicación, Workload Identity (OIDC) o Managed Identity.
+              stability: stable
+            - id: batch_system
+              value: batch_system
+              brief: Usuario técnico de proceso batch programado o JCL en Mainframe.
+              stability: stable
+            - id: external_partner
+              value: external_partner
+              brief: Socio externo, proveedor B2B o tercero Open Banking autenticado.
+              stability: stable
+        stability: stable
+        brief: Categoría de la identidad ejecutora para diferenciar actividad humana vs. máquina.
+        annotations:
+          data_classification: public
+          pii: false
+          pci_dss_scope: true
+          pci_dss_req: "10.2.2"
+          redaction_strategy: none
+
+      - id: audit.action
+        type:
+          members:
+            - id: create
+              value: create
+              brief: Creación de un recurso, registro, credencial o regla.
+              stability: stable
+            - id: read
+              value: read
+              brief: Lectura o consulta de información confidencial o bajo alcance PCI.
+              stability: stable
+            - id: update
+              value: update
+              brief: Modificación de parámetros, límites, cuentas o configuraciones.
+              stability: stable
+            - id: delete
+              value: delete
+              brief: Eliminación lógica o física de un objeto o registro.
+              stability: stable
+            - id: approve
+              value: approve
+              brief: Aprobación mancomunada (control dual / four-eyes) de una operación o cambio.
+              stability: stable
+            - id: reject
+              value: reject
+              brief: Rechazo explícito en un flujo de aprobación o control de acceso.
+              stability: stable
+            - id: login_success
+              value: login_success
+              brief: Inicio de sesión exitoso (incluye validación MFA).
+              stability: stable
+            - id: login_failed
+              value: login_failed
+              brief: Intento fallido de autenticación.
+              stability: stable
+            - id: privilege_escalation
+              value: privilege_escalation
+              brief: Uso de permisos administrativos (sudo, RBAC Owner, RACF SPECIAL).
+              stability: stable
+            - id: key_or_secret_access
+              value: key_or_secret_access
+              brief: Acceso, rotación o revocación de claves criptográficas o secretos (Key Vault/HSM).
+              stability: stable
+            - id: export_data
+              value: export_data
+              brief: Exportación o descarga masiva de archivos o reportes confidenciales.
+              stability: stable
+        stability: stable
+        brief: Tipo de acción auditada según PCI-DSS Req. 10.2.1 y Dynatrace Semantic Dictionary.
+        annotations:
+          data_classification: public
+          pii: false
+          pci_dss_scope: true
+          pci_dss_req: "10.2.1"
+          redaction_strategy: none
+          dynatrace_alignment: audit.action
+
+      - id: audit.result
+        type:
+          members:
+            - id: success
+              value: success
+              brief: La acción se completó satisfactoriamente.
+              stability: stable
+            - id: failure
+              value: failure
+              brief: La acción falló por error técnico o de validación.
+              stability: stable
+            - id: denied
+              value: denied
+              brief: La acción fue bloqueada por políticas de autorización, RBAC o firewall.
+              stability: stable
+        stability: stable
+        brief: Resultado de la acción auditada (éxito, fallo o denegado) exigido por PCI-DSS Req. 10.2.2.
+        annotations:
+          data_classification: public
+          pii: false
+          pci_dss_scope: true
+          pci_dss_req: "10.2.2"
+          redaction_strategy: none
+          dynatrace_alignment: audit.result
+
+      - id: bank.audit.resource.type
+        type: string
+        stability: stable
+        brief: Tipo de recurso o entidad bancaria afectada por la acción auditada.
+        examples:
+          - "payment_limit_policy"
+          - "customer_profile"
+          - "azure_storage_container"
+          - "hsm_encryption_key"
+          - "racf_group"
+          - "ledger_adjustment"
+        annotations:
+          data_classification: internal
+          pii: false
+          pci_dss_scope: true
+          pci_dss_req: "10.2.2"
+          redaction_strategy: none
+
+      - id: bank.audit.resource.id
+        type: string
+        stability: stable
+        brief: >-
+          Identificador único del recurso afectado (sin exponer PII ni números de cuenta
+          completos; usar IDs internos, hashes o valores enmascarados).
+        examples:
+          - "policy-lim-2026-09"
+          - "kv-prod-payments-key-01"
+          - "acct_mask:****4821"
+        annotations:
+          data_classification: confidential
+          pii: false
+          pci_dss_scope: true
+          pci_dss_req: "10.2.2"
+          redaction_strategy: none
+
+      - id: bank.audit.origin.ip
+        type: string
+        stability: stable
+        brief: Dirección IP origen (IPv4 o IPv6) desde donde se inició la acción auditada.
+        examples:
+          - "10.42.18.25"
+          - "172.16.200.14"
+        annotations:
+          data_classification: confidential
+          pii: true
+          pci_dss_scope: true
+          pci_dss_req: "10.2.2"
+          redaction_strategy: none
+          note_privacy: "Permitida en logs de auditoría en Azure Storage protegido; restringida en logs técnicos públicos."
+
+      - id: bank.audit.change.ticket_id
+        type: string
+        stability: stable
+        brief: Número de ticket ITSM (ServiceNow / Jira) que autoriza el cambio administrativo en producción.
+        examples:
+          - "CHG0089412"
+          - "INC0451209"
+        annotations:
+          data_classification: internal
+          pii: false
+          pci_dss_scope: true
+          redaction_strategy: none
+
+      - id: bank.audit.approval.actor
+        type: string
+        stability: stable
+        brief: Identidad del segundo aprobador cuando aplica control dual (principio four-eyes).
+        examples:
+          - "usr_supervisor_1104"
+        annotations:
+          data_classification: internal
+          pii: false
+          pci_dss_scope: true
+          redaction_strategy: none
+
+      - id: bank.audit.reason
+        type: string
+        stability: stable
+        brief: Justificación estructurada o código de motivo de la acción auditada (sin PII).
+        examples:
+          - "ROTACION_TRIMESTRAL_CERTIFICADO"
+          - "ACTUALIZACION_LIMITE_CORPORATIVO"
+          - "ATENCION_INCIDENTE_P1"
+        annotations:
+          data_classification: internal
+          pii: false
+          pci_dss_scope: false
+          redaction_strategy: none
+
+      - id: bank.audit.regulation.tags
+        type: string[]
+        stability: stable
+        brief: Marcos regulatorios y de cumplimiento aplicables al registro para políticas de retención.
+        examples:
+          - ["PCI-DSS-4.0", "SOX"]
+          - ["SBS", "ISO-27001", "PLAFT"]
+        annotations:
+          data_classification: public
+          pii: false
+          pci_dss_scope: true
+          redaction_strategy: none
+
+      - id: bank.audit.retention.years
+        type: int
+        stability: stable
+        brief: >-
+          Años de retención obligatoria en Azure Storage Account (Lifecycle Management / WORM).
+          Mínimo 1 año en línea para PCI-DSS Req. 10.5.1 y 5-10 años según regulación financiera local.
+        examples:
+          - 1
+          - 5
+          - 10
+        annotations:
+          data_classification: public
+          pii: false
+          pci_dss_scope: true
+          pci_dss_req: "10.5.1"
+          redaction_strategy: none
+
+      - id: bank.audit.change.fields_modified
+        type: string[]
+        stability: stable
+        brief: Lista de nombres de campos modificados sin registrar valores secretos ni PII en claro.
+        examples:
+          - ["daily_transfer_limit", "mfa_required"]
+          - ["role_assignment"]
+        annotations:
+          data_classification: internal
+          pii: false
+          pci_dss_scope: true
+          redaction_strategy: none
+
+  # ----------------------------------------------------------------------------
+  # CONTRATO REGULATORIO DE AUDITORÍA (PCI-DSS v4.0 Req. 10)
+  # ----------------------------------------------------------------------------
+  - id: bank.log.audit.regulatory
+    type: attribute_group
+    brief: >-
+      Contrato obligatorio para todos los logs con log.category=audit.
+      Garantiza el cumplimiento de los 6 elementos mínimos de PCI-DSS Req. 10.2.2
+      y se almacena en Azure Storage Account con inmutabilidad WORM.
+    attributes:
+      - ref: log.category
+        requirement_level: required
+      - ref: data.classification
+        requirement_level: required
+      - ref: bank.domain
+        requirement_level: required
+      - ref: bank.correlation.id
+        requirement_level: required
+      - ref: bank.source.platform
+        requirement_level: required
+      - ref: audit.identity
+        requirement_level: required
+      - ref: audit.identity_type
+        requirement_level: required
+      - ref: audit.action
+        requirement_level: required
+      - ref: audit.result
+        requirement_level: required
+      - ref: bank.audit.resource.type
+        requirement_level: required
+      - ref: bank.audit.resource.id
+        requirement_level: required
+      - ref: bank.audit.origin.ip
+        requirement_level: required
+      - ref: bank.audit.regulation.tags
+        requirement_level: required
+      - ref: bank.audit.retention.years
+        requirement_level: required
+      - ref: bank.audit.change.ticket_id
+        requirement_level:
+          conditionally_required: Si audit.action es update, delete o privilege_escalation en producción.
+      - ref: bank.audit.approval.actor
+        requirement_level:
+          conditionally_required: Si la operación requiere control dual (four-eyes).
+      - ref: bank.audit.reason
+        requirement_level: recommended
+      - ref: bank.audit.change.fields_modified
+        requirement_level: recommended

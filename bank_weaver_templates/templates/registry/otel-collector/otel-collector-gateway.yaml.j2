@@ -1,0 +1,254 @@
+{# =============================================================================
+   Plantilla Jinja2 de OpenTelemetry Weaver -> OTel Collector Gateway (Banca)
+   Genera automáticamente:
+     1. Descarte de DEBUG, TRACE y NONE (severity_number <= 8).
+     2. Sanitización PII/PCI determinística (PAN, JWT, email, secretos y formatos del catálogo).
+     3. Validación automática de cumplimiento del contrato corporativo (bank.schema.compliance).
+     4. Enrutamiento dual con forward connector sin duplicar procesamiento CPU:
+        - Dynatrace (OTLP): SOLO logs técnicos WARN / ERROR / FATAL.
+        - Azure Storage Account (Managed Identity / OIDC): INFO, Auditoría, Negocio y Seguridad.
+   ============================================================================= -#}
+# ==============================================================================
+# ARCHIVO AUTOGENERADO POR OPENTELEMETRY WEAVER - NO EDITAR MANUALMENTE
+# Fuente de verdad: bank_enterprise_telemetry (registry_manifest.yaml + model/)
+# Total de atributos bancarios gobernados: {{ ctx.bank_attributes | length }}
+# Total de atributos PII declarados: {{ ctx.pii_attributes | length }}
+# ==============================================================================
+
+receivers:
+  otlp:
+    protocols:
+      grpc:
+        endpoint: "0.0.0.0:4317"
+      http:
+        endpoint: "0.0.0.0:4318"
+
+  # Buffer resiliente para ingesta desde Mainframe z/OS (IBM Z CDP / Ironstream) y OpenShift
+  kafka:
+    brokers:
+      - "${env:KAFKA_BROKERS}"
+    protocol_version: "3.6.0"
+    topic: "enterprise-bank-logs-raw"
+    encoding: "otlp_json"
+    group_id: "otel-gateway-bank-logs"
+
+processors:
+  memory_limiter:
+    check_interval: 1s
+    limit_percentage: 75
+    spike_limit_percentage: 15
+
+  # ----------------------------------------------------------------------------
+  # 1. ELIMINACIÓN OBLIGATORIA DE LOGS DEBUG, TRACE Y NONE
+  # ----------------------------------------------------------------------------
+  filter/drop_debug_and_none:
+    error_mode: ignore
+    logs:
+      log_record:
+        - 'severity_number <= 8'
+        - 'IsMatch(severity_text, "(?i)^(debug|trace|none|unspecified|)$")'
+
+  # ----------------------------------------------------------------------------
+  # 2. SANITIZACIÓN PII / PCI-DSS Y VALIDACIÓN DE CONTRATO (GENERADO DESDE WEAVER)
+  # ----------------------------------------------------------------------------
+  transform/bank_pii_and_compliance:
+    error_mode: ignore
+    log_statements:
+      - context: log
+        statements:
+          # Inicializar bandera de gobierno PII
+          - set(attributes["bank.pii.redacted"], false) where attributes["bank.pii.redacted"] == nil
+
+          # --- A. Detección y enmascaramiento en cuerpo libre (body) ---
+          - set(attributes["bank.pii.redacted"], true) where IsString(body) and IsMatch(body, "\\b(?:\\d[ -]*?){13,19}\\b")
+          - set(attributes["bank.pii.redacted"], true) where IsString(body) and IsMatch(body, "(?i)(bearer\\s+|eyJ)[A-Za-z0-9\\-_=]+\\.[A-Za-z0-9\\-_=]+")
+          - set(attributes["bank.pii.redacted"], true) where IsString(body) and IsMatch(body, "[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}")
+          - set(attributes["bank.pii.redacted"], true) where IsString(body) and IsMatch(body, "(?i)(password|passwd|cvv|cvc|pin|api[_-]?key|client_secret)\\s*[:=]\\s*\\S+")
+
+          # Reemplazos determinísticos PCI-DSS / PII en body
+          - replace_pattern(body, "\\b(?:\\d[ -]*?){13,19}\\b", "[REDACTED_PAN]")
+          - replace_pattern(body, "(?i)(bearer\\s+|eyJ)[A-Za-z0-9\\-_=]+\\.[A-Za-z0-9\\-_=]+\\.?[A-Za-z0-9\\-_.+/=]*", "[REDACTED_TOKEN]")
+          - replace_pattern(body, "[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}", "[REDACTED_EMAIL]")
+          - replace_pattern(body, "(?i)(password|passwd|cvv|cvc|pin|api[_-]?key|client_secret)\\s*[:=]\\s*\\S+", "$1=[REDACTED_SECRET]")
+
+          # --- B. Sanitización en todos los atributos (clave/valor) ---
+          - replace_all_patterns(attributes, "value", "\\b(?:\\d[ -]*?){13,19}\\b", "[REDACTED_PAN]")
+          - replace_all_patterns(attributes, "value", "(?i)(bearer\\s+|eyJ)[A-Za-z0-9\\-_=]+\\.[A-Za-z0-9\\-_=]+\\.?[A-Za-z0-9\\-_.+/=]*", "[REDACTED_TOKEN]")
+          - replace_all_patterns(attributes, "value", "[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}", "[REDACTED_EMAIL]")
+
+          # --- C. Validación de formato en atributos enmascarados/PCI del catálogo Weaver ---
+          {% for attr in ctx.masked_attributes %}
+          {% set escaped_regex = attr.annotations.validation_regex | replace("\\", "\\\\") %}
+          # Atributo: {{ attr.name }} (estrategia: {{ attr.annotations.redaction_strategy | default("none") }})
+          - set(attributes["bank.pii.redacted"], true) where attributes["{{ attr.name }}"] != nil and not IsMatch(attributes["{{ attr.name }}"], "{{ escaped_regex }}")
+          - set(attributes["{{ attr.name }}"], "[REDACTED_INVALID_FORMAT]") where attributes["{{ attr.name }}"] != nil and not IsMatch(attributes["{{ attr.name }}"], "{{ escaped_regex }}")
+          {% endfor %}
+
+          # --- D. Hash automático de respaldo si un atributo PII con estrategia hash llega en claro ---
+          {% for attr in ctx.pii_attributes %}
+          {% if attr.annotations.redaction_strategy in ["sha256_hash", "hmac_sha256"] %}
+          - set(attributes["bank.pii.redacted"], true) where attributes["{{ attr.name }}"] != nil and not IsMatch(attributes["{{ attr.name }}"], "^(hmac_sha256|sha256):[0-9a-f]{64}$")
+          - set(attributes["{{ attr.name }}"], Concat(["sha256:", SHA256(attributes["{{ attr.name }}"])], "")) where attributes["{{ attr.name }}"] != nil and not IsMatch(attributes["{{ attr.name }}"], "^(hmac_sha256|sha256):[0-9a-f]{64}$")
+          {% endif %}
+          {% endfor %}
+
+          # --- E. Etiquetado de cumplimiento del contrato base (bank.log.governance.base) ---
+          - set(attributes["bank.schema.compliance"], true)
+          {% for req_attr in ctx.required_governance_attrs %}
+          {% if req_attr in ["service.name", "service.version", "deployment.environment.name", "host.name"] %}
+          - set(attributes["bank.schema.compliance"], false) where resource.attributes["{{ req_attr }}"] == nil
+          {% else %}
+          - set(attributes["bank.schema.compliance"], false) where attributes["{{ req_attr }}"] == nil
+          {% endif %}
+          {% endfor %}
+
+          # --- F. Verificación adicional si log.category == "audit" (PCI-DSS Req. 10.2.2) ---
+          {% for audit_attr in ctx.required_audit_attrs %}
+          {% if audit_attr not in ctx.required_governance_attrs %}
+          - set(attributes["bank.schema.compliance"], false) where attributes["log.category"] == "audit" and attributes["{{ audit_attr }}"] == nil
+          {% endif %}
+          {% endfor %}
+
+          # --- G. Trazabilidad de destino (bank.routing.destination) ---
+          {% if params.archive_dynatrace_logs_in_storage %}
+          - set(attributes["bank.routing.destination"], "dynatrace_and_storage") where severity_number >= 13 and attributes["log.category"] == "technical"
+          - set(attributes["bank.routing.destination"], "storage_only") where attributes["bank.routing.destination"] == nil
+          {% else %}
+          - set(attributes["bank.routing.destination"], "dynatrace_only") where severity_number >= 13 and attributes["log.category"] == "technical"
+          - set(attributes["bank.routing.destination"], "storage_only") where attributes["bank.routing.destination"] == nil
+          {% endif %}
+
+  # ----------------------------------------------------------------------------
+  # 3. REDACTION PROCESSOR (LISTA DE CLAVES GOBERNADAS + BLOQUEO DE SECRETOS)
+  # ----------------------------------------------------------------------------
+  redaction/bank_guardrails:
+    allow_all_keys: {{ "true" if params.allow_unlisted_attributes else "false" }}
+    {% if not params.allow_unlisted_attributes %}
+    # Modo estricto: solo pasan atributos aprobados en el diccionario corporativo + OTel/Mainframe base
+    allowed_keys:
+      - "service.name"
+      - "service.version"
+      - "deployment.environment.name"
+      - "host.name"
+      - "error.type"
+      - "k8s.namespace.name"
+      - "k8s.pod.name"
+      - "k8s.deployment.name"
+      - "zos.lpar.name"
+      - "zos.sysplex.name"
+      {% for attr in ctx.bank_attributes %}
+      - "{{ attr.name }}"
+      {% endfor %}
+    {% endif %}
+    blocked_key_patterns:
+      - "(?i)(^|[._])(pan|card_number|cvv|cvc|cvv2|pin|track1|track2)($|[._])"
+      - "(?i)(^|[._])(password|passwd|pwd|secret|private_key|access_token|refresh_token|jwt|api_key)($|[._])"
+      - "(?i)(^|[._])(raw_dni|raw_ruc|raw_ssn|iban|cci|full_account_number)($|[._])"
+    blocked_values:
+      - "\\b(?:\\d[ -]*?){13,19}\\b"
+      - "(?i)bearer\\s+[a-z0-9._-]+"
+      - "eyJ[A-Za-z0-9\\-_=]+\\.[A-Za-z0-9\\-_=]+"
+    summary: info
+
+  # ----------------------------------------------------------------------------
+  # 4. FILTROS DE ENRUTAMIENTO DUAL (DYNATRACE VS. AZURE STORAGE ACCOUNT)
+  # ----------------------------------------------------------------------------
+  filter/only_dynatrace_technical_warn_error:
+    error_mode: ignore
+    logs:
+      log_record:
+        # Excluir todo lo que no sea WARN/ERROR/FATAL (>= 13) o no sea técnico
+        - 'severity_number < 13'
+        - 'attributes["log.category"] != "technical"'
+
+  {% if not params.archive_dynatrace_logs_in_storage %}
+  filter/exclude_dynatrace_from_storage:
+    error_mode: ignore
+    logs:
+      log_record:
+        # Excluir los técnicos WARN/ERROR ya enviados a Dynatrace (solo almacenar lo demás)
+        - 'severity_number >= 13 and attributes["log.category"] == "technical"'
+  {% endif %}
+
+  batch/dynatrace:
+    send_batch_size: 2048
+    send_batch_max_size: 4096
+    timeout: 3s
+
+  batch/azure_storage:
+    send_batch_size: 8192
+    send_batch_max_size: 16384
+    timeout: 10s
+
+connectors:
+  # Conector forward: ejecuta drop + sanitización PII UNA sola vez antes de bifurcar destinos
+  forward/sanitized_logs: {}
+
+exporters:
+  # Destino 1: Dynatrace Grail (OTLP HTTP) - Solo logs técnicos WARN/ERROR/FATAL
+  otlphttp/dynatrace:
+    endpoint: "https://${env:DT_ENV_ID}.live.dynatrace.com/api/v2/otlp"
+    headers:
+      Authorization: "Api-Token ${env:DT_LOG_INGEST_TOKEN}"
+    compression: gzip
+    retry_on_failure:
+      enabled: true
+      initial_interval: 5s
+      max_interval: 30s
+      max_elapsed_time: 300s
+
+  # Destino 2: Azure Storage Account (Blob Storage vía Managed Identity / OIDC + Private Endpoint)
+  azureblob/enterprise_logs:
+    url: "https://${env:AZURE_STORAGE_ACCOUNT}.blob.core.windows.net"
+    container_name: "{{ params.azure_storage_container }}"
+    auth:
+      type: "system_managed_identity"
+    blob_name_format:
+      logs_path_format: "year=2006/month=01/day=02/hour=15"
+      serial_num_range: 100000
+    encodings:
+      logs: "json"
+
+service:
+  {% if params.enable_collector_telemetry %}
+  telemetry:
+    logs:
+      level: info
+    metrics:
+      level: detailed
+  {% endif %}
+  pipelines:
+    # Etapa 1 (Ingesta común): elimina DEBUG/NONE, sanitiza PII y valida esquema una sola vez
+    logs/ingress_govern:
+      receivers:
+        - otlp
+        - kafka
+      processors:
+        - memory_limiter
+        - filter/drop_debug_and_none
+        - transform/bank_pii_and_compliance
+        - redaction/bank_guardrails
+      exporters:
+        - forward/sanitized_logs
+
+    # Etapa 2A (Observabilidad en tiempo real): Dynatrace solo técnicos WARN/ERROR/FATAL
+    logs/egress_dynatrace:
+      receivers:
+        - forward/sanitized_logs
+      processors:
+        - filter/only_dynatrace_technical_warn_error
+        - batch/dynatrace
+      exporters:
+        - otlphttp/dynatrace
+
+    # Etapa 2B (Almacenamiento masivo / Auditoría WORM): Azure Storage Account
+    logs/egress_azure_storage:
+      receivers:
+        - forward/sanitized_logs
+      processors:
+        {% if not params.archive_dynatrace_logs_in_storage %}
+        - filter/exclude_dynatrace_from_storage
+        {% endif %}
+        - batch/azure_storage
+      exporters:
+        - azureblob/enterprise_logs

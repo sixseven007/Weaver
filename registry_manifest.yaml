@@ -1,0 +1,25 @@
+# OpenTelemetry Weaver - Registry Manifest (Sector Financiero / Bancario)
+# Gobierno Schema-as-Code para ecosistemas híbridos (OpenShift, Azure Cloud, On-Premise y Mainframe z/OS)
+# Compatible con OpenTelemetry Collector, Dynatrace (Grail / OpenPipeline) y Azure Storage Account.
+
+name: bank_enterprise_telemetry
+description: >-
+  Diccionario corporativo bancario Schema-as-Code sobre OpenTelemetry Weaver.
+  Alinea convenciones semánticas de OpenTelemetry y Mainframe con BIAN, ISO 20022,
+  PCI-DSS v4.0 (Req. 10) y Dynatrace Semantic Dictionary para enrutamiento dual
+  (Dynatrace para WARN/ERROR técnicos y Azure Storage Account para retención general).
+semconv_version: 1.0.0
+schema_base_url: https://schemas.mibanco.internal/telemetry/
+
+dependencies:
+  # Convenciones semánticas oficiales de OpenTelemetry (HTTP, DB, K8s/OpenShift, Azure, Error, Service)
+  - name: otel
+    registry_path: https://github.com/open-telemetry/semantic-conventions/archive/refs/tags/v1.37.0.zip[model]
+    # Para entornos bancarios sin salida a GitHub (air-gapped), pre-descargar en CI y usar ruta local:
+    # registry_path: .deps/semantic-conventions-1.37.0/model
+
+  # Convenciones semánticas oficiales para Mainframe IBM Z / z/OS (LPAR, Sysplex, CICS, IMS, MQ, SMF)
+  - name: mainframe
+    registry_path: https://github.com/open-telemetry/semantic-conventions-mainframe/archive/refs/heads/main.zip[model]
+    # Ruta local recomendada para CI/CD bancario sin salida a internet:
+    # registry_path: .deps/semantic-conventions-mainframe/model

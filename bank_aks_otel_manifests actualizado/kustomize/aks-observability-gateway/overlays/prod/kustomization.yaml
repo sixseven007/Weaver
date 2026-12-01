@@ -1,0 +1,23 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - ../../base
+
+configMapGenerator:
+  - name: otel-gateway-env
+    literals:
+      - DT_ENV_ID=REPLACE_DT_PROD_ENV_ID
+      - AZURE_STORAGE_ACCOUNT=stbanklogsprod01
+      - AZURE_STORAGE_CONTAINER=enterprise-logs-prod
+      # CIDR real de la subred de Private Endpoints (se inyecta también en NO_PROXY)
+      - PE_SUBNET_CIDR=10.20.4.0/24
+      # Descomentar y ajustar si el clúster AKS requiere proxy corporativo para Entra ID / Dynatrace
+      # - HTTP_PROXY=http://10.10.2.10:8080
+      # - HTTPS_PROXY=http://10.10.2.10:8080
+
+patches:
+  - path: patch-workload-identity.yaml
+  - path: patch-secretproviderclass.yaml
+  - path: patch-ilb-subnet.yaml
+  - path: patch-networkpolicy-cidrs.yaml

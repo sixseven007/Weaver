@@ -1,0 +1,80 @@
+{# =============================================================================
+   Plantilla Jinja2 de OpenTelemetry Weaver -> Catálogo Corporativo en Markdown
+   Genera la documentación oficial viva para Arquitectura, Seguridad, Desarrollo y Auditoría.
+   ============================================================================= -#}
+# Diccionario Corporativo de Logs Bancarios (Schema-as-Code)
+
+> **Documento autogenerado por OpenTelemetry Weaver — No editar manualmente.**
+> - **Propietario:** {{ params.organization_name }}
+> - **Versión del esquema:** `{{ params.schema_version }}`
+> - **Destinos gobernados:** Dynatrace Grail (solo técnicos `WARN`/`ERROR`/`FATAL`) y Azure Storage Account (retención general / WORM).
+> - **Política de descarte:** Todo log `DEBUG`, `TRACE` o `NONE` (`severity_number <= 8`) se elimina en origen.
+
+---
+
+## 1. Resumen de Contratos de Logs Obligatorios
+
+Estos contratos son validados automáticamente en QA mediante `weaver registry live-check` y etiquetados en tiempo real por el OpenTelemetry Collector Gateway (`bank.schema.compliance`).
+
+{% for contract in ctx.contracts %}
+### Contrato: `{{ contract.id }}`
+
+{{ contract.brief }}
+
+| Atributo | Nivel de obligatoriedad | Condición / Nota |
+| :--- | :--- | :--- |
+{% for attr in contract.attributes %}
+{% if attr.requirement_level is mapping %}
+| `{{ attr.name }}` | **Condicionalmente obligatorio** | {{ attr.requirement_level.conditionally_required | replace("\n", " ") }} |
+{% else %}
+| `{{ attr.name }}` | `{{ attr.requirement_level }}` | {{ attr.brief | default("-") | replace("\n", " ") }} |
+{% endif %}
+{% endfor %}
+
+{% endfor %}
+---
+
+## 2. Catálogo Completo de Atributos por Dominio
+
+{% for group in ctx.attribute_groups %}
+### Grupo: `{{ group.id }}`
+
+{{ group.brief }}
+
+| Atributo | Tipo | Clasificación | PII | Alcance PCI-DSS | Estrategia Redacción | Descripción |
+| :--- | :--- | :--- | :---: | :---: | :--- | :--- |
+{% for attr in group.attributes %}
+{% set ann = attr.annotations | default({}) %}
+{% if attr.type is mapping and attr.type.members is defined %}
+{% set type_label = "enum" %}
+{% else %}
+{% set type_label = attr.type %}
+{% endif %}
+| `{{ attr.name }}` | `{{ type_label }}` | `{{ ann.data_classification | default("N/A") }}` | {{ "Sí" if ann.pii else "No" }} | {{ "Sí" if ann.pci_dss_scope else "No" }} | `{{ ann.redaction_strategy | default("none") }}` | {{ attr.brief | replace("\n", " ") }} |
+{% endfor %}
+
+{% for attr in group.attributes %}
+{% if attr.type is mapping and attr.type.members is defined %}
+#### Valores permitidos para `{{ attr.name }}`
+
+| Valor | Estabilidad | Descripción |
+| :--- | :--- | :--- |
+{% for member in attr.type.members %}
+| `{{ member.value }}` | `{{ member.stability | default("stable") }}` | {{ member.brief | replace("\n", " ") }} |
+{% endfor %}
+
+{% endif %}
+{% endfor %}
+{% endfor %}
+---
+
+## 3. Matriz de Control de Privacidad (PII) y Cumplimiento PCI-DSS v4.0
+
+Listado consolidado de todos los atributos marcados con `pii: true` o `pci_dss_scope: true` para revisión de Seguridad de la Información y Auditoría Externa.
+
+| Atributo | Clasificación | PII | PCI-DSS | Requisito PCI | Estrategia de Protección | Regex de Validación |
+| :--- | :--- | :---: | :---: | :--- | :--- | :--- |
+{% for attr in ctx.pii_summary %}
+{% set ann = attr.annotations | default({}) %}
+| `{{ attr.name }}` | `{{ ann.data_classification | default("N/A") }}` | {{ "Sí" if ann.pii else "No" }} | {{ "Sí" if ann.pci_dss_scope else "No" }} | {{ ann.pci_dss_req | default("-") }} | `{{ ann.redaction_strategy | default("none") }}` | {% if ann.validation_regex %}`{{ ann.validation_regex }}`{% else %}-{% endif %} |
+{% endfor %}

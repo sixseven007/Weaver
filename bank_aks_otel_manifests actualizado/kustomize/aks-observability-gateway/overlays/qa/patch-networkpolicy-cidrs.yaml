@@ -1,0 +1,42 @@
+# Ajustar con los CIDRs reales del entorno QA
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: otel-collector-gateway-netpol
+  namespace: observability-gateway
+spec:
+  ingress:
+    - from:
+        - ipBlock:
+            cidr: 10.121.0.0/16 # CIDR AKS Aplicaciones QA
+        - ipBlock:
+            cidr: 10.130.0.0/16 # CIDR OpenShift / On-Premise QA
+      ports:
+        - protocol: TCP
+          port: 4317
+        - protocol: TCP
+          port: 4318
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - ipBlock:
+            cidr: 10.120.4.0/24 # CIDR snet-private-endpoints-qa
+      ports:
+        - protocol: TCP
+          port: 443
+    - to:
+        - ipBlock:
+            cidr: 10.110.2.10/32 # IP Proxy Corporativo / ActiveGate QA
+      ports:
+        - protocol: TCP
+          port: 443
+        - protocol: TCP
+          port: 8080

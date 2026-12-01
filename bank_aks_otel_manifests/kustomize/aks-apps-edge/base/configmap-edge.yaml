@@ -1,0 +1,169 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: otel-collector-edge-config
+  namespace: observability-edge
+  labels:
+    app.kubernetes.io/name: otel-collector-edge
+data:
+  otel-collector-edge.yaml: |
+    extensions:
+      health_check:
+        endpoint: "0.0.0.0:13133"
+      # Cola persistente local para evitar pérdida de logs si hay microcortes entre AKS Apps y AKS Observabilidad
+      file_storage/otel_queue:
+        directory: "/var/lib/otelcol/queue"
+        timeout: 10s
+        compaction:
+          on_rebound: true
+
+    receivers:
+      # 1. Recolección directa de stdout/stderr de los pods de aplicaciones en AKS
+      filelog/aks_pods:
+        include:
+          - "/var/log/pods/*/*/*.log"
+        exclude:
+          - "/var/log/pods/kube-system_*/*/*.log"
+          - "/var/log/pods/observability-edge_*/*/*.log"
+          - "/var/log/pods/dynatrace_*/*/*.log"
+        start_at: end
+        include_file_path: true
+        include_file_name: false
+        storage: file_storage/otel_queue
+        operators:
+          - type: container
+            id: container-parser
+          - type: json_parser
+            id: json-body-parser
+            if: 'body matches "^\\{"'
+            parse_to: attributes
+            timestamp:
+              parse_from: attributes.timestamp
+              layout_type: iso8601
+            severity:
+              parse_from: attributes.level
+          # Preservar correlación Trace <-> Log inyectada por Dynatrace OneAgent Log Enrichment
+          - type: trace_parser
+            id: oneagent-trace-correlator
+            trace_id:
+              parse_from: attributes["dt.trace_id"]
+            span_id:
+              parse_from: attributes["dt.span_id"]
+
+      # 2. Receptor OTLP local para microservicios instrumentados con OpenTelemetry SDK (Node.js/Java/.NET)
+      otlp:
+        protocols:
+          grpc:
+            endpoint: "0.0.0.0:4317"
+          http:
+            endpoint: "0.0.0.0:4318"
+
+    processors:
+      memory_limiter:
+        check_interval: 1s
+        limit_mib: 400
+        spike_limit_mib: 100
+
+      k8sattributes:
+        auth_type: "serviceAccount"
+        passthrough: false
+        filter:
+          node_from_env_var: KUBE_NODE_NAME
+        extract:
+          metadata:
+            - k8s.namespace.name
+            - k8s.pod.name
+            - k8s.pod.uid
+            - k8s.deployment.name
+            - k8s.node.name
+          labels:
+            - tag_name: service.name
+              key: app.kubernetes.io/name
+              from: pod
+            - tag_name: service.version
+              key: app.kubernetes.io/version
+              from: pod
+            - tag_name: bank.domain
+              key: bank.domain
+              from: pod
+            - tag_name: bank.application.cmdb_id
+              key: bank.cmdb-id
+              from: pod
+
+      # Inyectar metadatos fijos del clúster AKS de Aplicaciones
+      resource/aks_cluster_context:
+        attributes:
+          - key: k8s.cluster.name
+            value: "${env:AKS_CLUSTER_NAME}"
+            action: upsert
+          - key: deployment.environment.name
+            value: "${env:DEPLOYMENT_ENV}"
+            action: upsert
+          - key: cloud.provider
+            value: "azure"
+            action: upsert
+          - key: cloud.platform
+            value: "azure_aks"
+            action: upsert
+
+      transform/set_bank_platform:
+        error_mode: ignore
+        log_statements:
+          - context: log
+            statements:
+              - set(attributes["bank.source.platform"], "azure_aks") where attributes["bank.source.platform"] == nil
+
+      # DESCARTE TEMPRANO EN EL EDGE (AKS Apps):
+      # Elimina DEBUG, TRACE y NONE antes de atravesar VNet Peering / Private Link hacia AKS Observabilidad
+      filter/drop_debug_and_none_at_edge:
+        error_mode: ignore
+        logs:
+          log_record:
+            - 'severity_number <= 8'
+            - 'IsMatch(severity_text, "(?i)^(debug|trace|none|unspecified|)$")'
+
+      batch:
+        send_batch_size: 1024
+        send_batch_max_size: 2048
+        timeout: 2s
+
+    exporters:
+      # Envío cifrado TLS por red privada hacia el ILB / Private Link del Gateway en AKS Observabilidad
+      otlp/gateway:
+        endpoint: "${env:OTEL_GATEWAY_ENDPOINT}"
+        compression: gzip
+        tls:
+          insecure: false
+          ca_file: "/etc/otel/ca/bank-internal-ca.crt"
+        sending_queue:
+          enabled: true
+          num_consumers: 4
+          queue_size: 2000
+          storage: file_storage/otel_queue
+        retry_on_failure:
+          enabled: true
+          initial_interval: 5s
+          max_interval: 30s
+          max_elapsed_time: 300s
+
+    service:
+      extensions:
+        - health_check
+        - file_storage/otel_queue
+      telemetry:
+        logs:
+          level: info
+      pipelines:
+        logs:
+          receivers:
+            - filelog/aks_pods
+            - otlp
+          processors:
+            - memory_limiter
+            - k8sattributes
+            - resource/aks_cluster_context
+            - transform/set_bank_platform
+            - filter/drop_debug_and_none_at_edge
+            - batch
+          exporters:
+            - otlp/gateway

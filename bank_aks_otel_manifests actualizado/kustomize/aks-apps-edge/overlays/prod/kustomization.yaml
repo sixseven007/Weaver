@@ -1,0 +1,16 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - ../../base
+
+configMapGenerator:
+  - name: otel-edge-env
+    literals:
+      - AKS_CLUSTER_NAME=aks-apps-prod-01
+      - DEPLOYMENT_ENV=prod
+      # FQDN privado (Azure Private DNS) que apunta al ILB / Private Link del Gateway PROD
+      - OTEL_GATEWAY_ENDPOINT=otel-gateway.obs.bank.internal:4317
+
+patches:
+  - path: patch-networkpolicy-gateway-cidr.yaml

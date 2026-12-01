@@ -1,0 +1,173 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: otel-collector-gateway
+  namespace: observability-gateway
+  labels:
+    app.kubernetes.io/name: otel-collector-gateway
+    app.kubernetes.io/component: gateway
+    app.kubernetes.io/part-of: bank-telemetry-platform
+spec:
+  replicas: 3
+  revisionHistoryLimit: 5
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 1
+      maxSurge: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: otel-collector-gateway
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: otel-collector-gateway
+        app.kubernetes.io/component: gateway
+        # Etiqueta obligatoria para que AKS Workload Identity inyecte token OIDC proyectado
+        azure.workload.identity/use: "true"
+    spec:
+      serviceAccountName: otel-collector-gateway-sa
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: otel-collector-gateway
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                labelSelector:
+                  matchLabels:
+                    app.kubernetes.io/name: otel-collector-gateway
+                topologyKey: kubernetes.io/hostname
+      containers:
+        - name: otel-collector
+          # En banca, reemplazar por imagen espejada en tu Azure Container Registry (ACR) privado
+          image: otel/opentelemetry-collector-contrib:0.120.0
+          imagePullPolicy: IfNotPresent
+          args:
+            - "--config=/etc/otel/config/otel-collector-gateway.yaml"
+          ports:
+            - name: otlp-grpc
+              containerPort: 4317
+              protocol: TCP
+            - name: otlp-http
+              containerPort: 4318
+              protocol: TCP
+            - name: health
+              containerPort: 13133
+              protocol: TCP
+            - name: metrics
+              containerPort: 8888
+              protocol: TCP
+          env:
+            - name: GOMEMLIMIT
+              value: "1600MiB"
+            - name: DT_ENV_ID
+              valueFrom:
+                configMapKeyRef:
+                  name: otel-gateway-env
+                  key: DT_ENV_ID
+            - name: AZURE_STORAGE_ACCOUNT
+              valueFrom:
+                configMapKeyRef:
+                  name: otel-gateway-env
+                  key: AZURE_STORAGE_ACCOUNT
+            - name: AZURE_STORAGE_CONTAINER
+              valueFrom:
+                configMapKeyRef:
+                  name: otel-gateway-env
+                  key: AZURE_STORAGE_CONTAINER
+            # CIDR de la subred de Private Endpoints (inyectado desde overlay QA/PROD)
+            - name: PE_SUBNET_CIDR
+              valueFrom:
+                configMapKeyRef:
+                  name: otel-gateway-env
+                  key: PE_SUBNET_CIDR
+            # Proxy corporativo saliente (opcional: solo si Entra ID / Dynatrace requieren proxy)
+            - name: HTTP_PROXY
+              valueFrom:
+                configMapKeyRef:
+                  name: otel-gateway-env
+                  key: HTTP_PROXY
+                  optional: true
+            - name: HTTPS_PROXY
+              valueFrom:
+                configMapKeyRef:
+                  name: otel-gateway-env
+                  key: HTTPS_PROXY
+                  optional: true
+            - name: http_proxy
+              value: "$(HTTP_PROXY)"
+            - name: https_proxy
+              value: "$(HTTPS_PROXY)"
+            # Bypass obligatorio de proxy para tráfico directo hacia Private Endpoints (Blob Storage y Key Vault)
+            - name: NO_PROXY
+              value: "localhost,127.0.0.1,168.63.129.16,169.254.169.254,.svc,.cluster.local,.blob.core.windows.net,.privatelink.blob.core.windows.net,.vault.azure.net,.privatelink.vaultcore.azure.net,$(PE_SUBNET_CIDR)"
+            - name: no_proxy
+              value: "$(NO_PROXY)"
+            - name: DT_LOG_INGEST_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: otel-gateway-dynatrace-secret
+                  key: DT_LOG_INGEST_TOKEN
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          resources:
+            requests:
+              cpu: "500m"
+              memory: "1Gi"
+            limits:
+              cpu: "2000m"
+              memory: "2Gi"
+          livenessProbe:
+            httpGet:
+              path: /
+              port: health
+            initialDelaySeconds: 15
+            periodSeconds: 15
+            timeoutSeconds: 5
+          readinessProbe:
+            httpGet:
+              path: /
+              port: health
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            timeoutSeconds: 5
+          volumeMounts:
+            - name: config
+              mountPath: /etc/otel/config
+              readOnly: true
+            - name: tls-certs
+              mountPath: /etc/otel/tls
+              readOnly: true
+            - name: kv-csi-inline
+              mountPath: /mnt/secrets-store
+              readOnly: true
+      volumes:
+        - name: config
+          configMap:
+            name: otel-collector-gateway-config
+        - name: tls-certs
+          secret:
+            secretName: otel-gateway-tls
+        - name: kv-csi-inline
+          csi:
+            driver: secrets-store.csi.k8s.io
+            readOnly: true
+            volumeAttributes:
+              secretProviderClass: otel-gateway-keyvault-secrets

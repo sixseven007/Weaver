@@ -1,0 +1,22 @@
+# ==============================================================================
+# Actualización recomendada para templates/registry/otel-collector/otel-collector-gateway.yaml.j2
+# Reemplaza el bloque `exporters.azureblob/enterprise_logs` para usar el esquema oficial
+# de `azureblobexporter` con AKS Workload Identity (OIDC) y compresión gzip.
+# ==============================================================================
+exporters:
+  azureblob/enterprise_logs:
+    url: "https://${env:AZURE_STORAGE_ACCOUNT}.blob.core.windows.net"
+    auth:
+      type: "workload_identity"
+      tenant_id: "${env:AZURE_TENANT_ID}"
+      client_id: "${env:AZURE_CLIENT_ID}"
+      federated_token_file: "${env:AZURE_FEDERATED_TOKEN_FILE}"
+    container:
+      logs: "{{ params.azure_storage_container }}"
+    blob_name_format:
+      logs_format: "2006/01/02/15/bank_logs_15_04_05.json"
+      timezone: "UTC"
+      serial_num_enabled: true
+      serial_num_range: 100000
+      serial_num_before_extension: true
+    compression: gzip

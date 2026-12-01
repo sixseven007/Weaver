@@ -1,0 +1,33 @@
+# ==============================================================================
+# Azure Internal Load Balancer (ILB) privado para recibir telemetría OTLP desde:
+#   - El AKS de Aplicaciones (vía VNet Peering o Azure Private Link Service)
+#   - Clústeres OpenShift y VMs On-Premise (vía ExpressRoute / VPN S2S)
+# ==============================================================================
+apiVersion: v1
+kind: Service
+metadata:
+  name: otel-collector-gateway-ilb
+  namespace: observability-gateway
+  labels:
+    app.kubernetes.io/name: otel-collector-gateway
+  annotations:
+    service.beta.kubernetes.io/azure-load-balancer-internal: "true"
+    # Opcional: especificar subred dedicada y habilitar Private Link Service para consumo cross-VNet
+    # service.beta.kubernetes.io/azure-load-balancer-internal-subnet: "snet-obs-ilb"
+    # service.beta.kubernetes.io/azure-pls-create: "true"
+    # service.beta.kubernetes.io/azure-pls-name: "pls-otel-gateway-prod"
+    # service.beta.kubernetes.io/azure-pls-ip-configuration-subnet: "snet-pls-nat"
+spec:
+  type: LoadBalancer
+  externalTrafficPolicy: Local
+  selector:
+    app.kubernetes.io/name: otel-collector-gateway
+  ports:
+    - name: otlp-grpc
+      port: 4317
+      targetPort: otlp-grpc
+      protocol: TCP
+    - name: otlp-http
+      port: 4318
+      targetPort: otlp-http
+      protocol: TCP

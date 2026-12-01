@@ -1,0 +1,23 @@
+[
+  {
+    "log": {
+      "severity_number": 5,
+      "severity_text": "DEBUG",
+      "body": "Intento con tarjeta 4557 8812 3456 7890 y cvv=991 para usuario cliente@correo.com",
+      "attributes": [
+        {
+          "name": "log.category",
+          "value": "technical"
+        },
+        {
+          "name": "bank.account.id_masked",
+          "value": "191-00234567-0-89"
+        },
+        {
+          "name": "bank.customer.id_hash",
+          "value": "44556677"
+        }
+      ]
+    }
+  }
+]

@@ -1,0 +1,61 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - ../../base
+
+configMapGenerator:
+  - name: otel-gateway-env
+    literals:
+      - DT_ENV_ID=REPLACE_DT_QA_ENV_ID
+      - AZURE_STORAGE_ACCOUNT=stbanklogsqa01
+      - AZURE_STORAGE_CONTAINER=enterprise-logs-qa
+
+patches:
+  - target:
+      kind: ServiceAccount
+      name: otel-collector-gateway-sa
+    patch: |-
+      - op: replace
+        path: /metadata/annotations/azure.workload.identity~1client-id
+        value: "REPLACE_QA_UAMI_CLIENT_ID"
+      - op: replace
+        path: /metadata/annotations/azure.workload.identity~1tenant-id
+        value: "REPLACE_AZURE_TENANT_ID"
+  - target:
+      kind: SecretProviderClass
+      name: otel-gateway-keyvault-secrets
+    patch: |-
+      - op: replace
+        path: /spec/parameters/clientID
+        value: "REPLACE_QA_UAMI_CLIENT_ID"
+      - op: replace
+        path: /spec/parameters/keyvaultName
+        value: "kv-bank-obs-qa-01"
+      - op: replace
+        path: /spec/parameters/tenantId
+        value: "REPLACE_AZURE_TENANT_ID"
+  - target:
+      kind: Deployment
+      name: otel-collector-gateway
+    patch: |-
+      - op: replace
+        path: /spec/replicas
+        value: 2
+  - target:
+      kind: HorizontalPodAutoscaler
+      name: otel-collector-gateway-hpa
+    patch: |-
+      - op: replace
+        path: /spec/minReplicas
+        value: 2
+      - op: replace
+        path: /spec/maxReplicas
+        value: 4
+  - target:
+      kind: PodDisruptionBudget
+      name: otel-collector-gateway-pdb
+    patch: |-
+      - op: replace
+        path: /spec/minAvailable
+        value: 1

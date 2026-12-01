@@ -1,0 +1,133 @@
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: otel-collector-edge
+  namespace: observability-edge
+  labels:
+    app.kubernetes.io/name: otel-collector-edge
+    app.kubernetes.io/component: edge-agent
+    app.kubernetes.io/part-of: bank-telemetry-platform
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: otel-collector-edge
+  updateStrategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 1
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: otel-collector-edge
+        app.kubernetes.io/component: edge-agent
+    spec:
+      serviceAccountName: otel-collector-edge-sa
+      priorityClassName: system-node-critical
+      tolerations:
+        - operator: Exists
+          effect: NoSchedule
+      containers:
+        - name: otel-collector
+          image: otel/opentelemetry-collector-contrib:0.120.0
+          imagePullPolicy: IfNotPresent
+          args:
+            - "--config=/etc/otel/config/otel-collector-edge.yaml"
+          ports:
+            - name: otlp-grpc
+              containerPort: 4317
+              protocol: TCP
+            - name: otlp-http
+              containerPort: 4318
+              protocol: TCP
+            - name: health
+              containerPort: 13133
+              protocol: TCP
+          env:
+            - name: GOMEMLIMIT
+              value: "420MiB"
+            - name: KUBE_NODE_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.nodeName
+            - name: AKS_CLUSTER_NAME
+              valueFrom:
+                configMapKeyRef:
+                  name: otel-edge-env
+                  key: AKS_CLUSTER_NAME
+            - name: DEPLOYMENT_ENV
+              valueFrom:
+                configMapKeyRef:
+                  name: otel-edge-env
+                  key: DEPLOYMENT_ENV
+            - name: OTEL_GATEWAY_ENDPOINT
+              valueFrom:
+                configMapKeyRef:
+                  name: otel-edge-env
+                  key: OTEL_GATEWAY_ENDPOINT
+            # Garantizar que el tráfico hacia el Gateway privado nunca pase por un proxy HTTP
+            - name: NO_PROXY
+              value: "localhost,127.0.0.1,.svc,.cluster.local,.bank.internal,10.0.0.0/8,172.16.0.0/12"
+            - name: no_proxy
+              value: "$(NO_PROXY)"
+          securityContext:
+            runAsUser: 0
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+              add:
+                - DAC_READ_SEARCH
+          resources:
+            requests:
+              cpu: "100m"
+              memory: "256Mi"
+            limits:
+              cpu: "500m"
+              memory: "512Mi"
+          livenessProbe:
+            httpGet:
+              path: /
+              port: health
+            initialDelaySeconds: 15
+            periodSeconds: 15
+          readinessProbe:
+            httpGet:
+              path: /
+              port: health
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          volumeMounts:
+            - name: config
+              mountPath: /etc/otel/config
+              readOnly: true
+            - name: bank-ca
+              mountPath: /etc/otel/ca
+              readOnly: true
+            - name: varlogpods
+              mountPath: /var/log/pods
+              readOnly: true
+            - name: varlibcontainers
+              mountPath: /var/lib/docker/containers
+              readOnly: true
+            - name: otel-queue
+              mountPath: /var/lib/otelcol/queue
+      volumes:
+        - name: config
+          configMap:
+            name: otel-collector-edge-config
+        - name: bank-ca
+          configMap:
+            name: bank-internal-ca-bundle
+        - name: varlogpods
+          hostPath:
+            path: /var/log/pods
+            type: Directory
+        - name: varlibcontainers
+          hostPath:
+            path: /var/lib/docker/containers
+            type: DirectoryOrCreate
+        - name: otel-queue
+          hostPath:
+            path: /var/lib/otelcol-edge-queue
+            type: DirectoryOrCreate

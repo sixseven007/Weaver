@@ -1,0 +1,638 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/open-telemetry/weaver/refs/heads/main/schemas/semconv.schema.json
+# ==============================================================================
+# DICCIONARIO CORPORATIVO DEL DOMINIO BANCARIO (BIAN / ISO 20022 / PCI-DSS)
+# ==============================================================================
+# Cubre canales digitales, clientes (seudonimizados), pagos, productos financieros,
+# tarjetas bajo alcance PCI-DSS e integraciones con Core Bancario / Mainframe z/OS.
+
+groups:
+  # ----------------------------------------------------------------------------
+  # 1. CANALES DIGITALES, SESIÓN Y DISPOSITIVOS
+  # ----------------------------------------------------------------------------
+  - id: registry.bank.channel
+    type: attribute_group
+    brief: Atributos de canales de atención, sesiones autenticadas y terminales bancarias.
+    attributes:
+      - id: bank.channel.type
+        type:
+          members:
+            - id: mobile_app
+              value: mobile_app
+              brief: Aplicación de banca móvil (iOS / Android).
+              stability: stable
+            - id: web_banking
+              value: web_banking
+              brief: Portal de banca por internet (personas o empresas).
+              stability: stable
+            - id: atm
+              value: atm
+              brief: Cajero automático (ATM).
+              stability: stable
+            - id: branch
+              value: branch
+              brief: Ventanilla o plataforma de agencia/sucursal bancaria.
+              stability: stable
+            - id: pos
+              value: pos
+              brief: Terminal punto de venta (POS) o pasarela de comercios.
+              stability: stable
+            - id: open_banking_api
+              value: open_banking_api
+              brief: Integración externa vía APIs de Open Banking / Open Finance (APIM).
+              stability: stable
+            - id: contact_center
+              value: contact_center
+              brief: Banca telefónica, IVR o agente de Contact Center.
+              stability: stable
+            - id: batch
+              value: batch
+              brief: Proceso masivo desatendido (ETL, cierre contable, compensación nocturna).
+              stability: stable
+        stability: stable
+        brief: Canal bancario donde se originó la interacción o transacción.
+        annotations:
+          data_classification: public
+          pii: false
+          pci_dss_scope: false
+          redaction_strategy: none
+
+      - id: bank.channel.terminal_id
+        type: string
+        stability: stable
+        brief: Identificador de terminal físico (ATM, POS o estación de agencia).
+        examples:
+          - "ATM-LIM-00482"
+          - "POS-99102344"
+          - "BR-014-WIN03"
+        annotations:
+          data_classification: internal
+          pii: false
+          pci_dss_scope: true
+          redaction_strategy: none
+
+      - id: bank.session.id
+        type: string
+        stability: stable
+        brief: Identificador opaco de sesión del canal digital (nunca el JWT, cookie ni token OAuth).
+        note: >-
+          Prohibido registrar cabeceras Authorization, access_token o refresh_token.
+          Solo debe emitirse un identificador interno sin capacidad de autenticación.
+        examples:
+          - "sess_9f8e7d6c5b4a3210"
+        annotations:
+          data_classification: internal
+          pii: false
+          pci_dss_scope: false
+          redaction_strategy: none
+
+      - id: bank.device.fingerprint_hash
+        type: string
+        stability: stable
+        brief: Hash SHA-256 de la huella del dispositivo para correlación antifraude.
+        examples:
+          - "sha256:4b227777d4dd1fc61c6f884f48641d02b4d121d3fd328cb08b5531fcacdabf8a"
+        annotations:
+          data_classification: confidential
+          pii: true
+          pci_dss_scope: false
+          redaction_strategy: sha256_hash
+
+  # ----------------------------------------------------------------------------
+  # 2. CLIENTES (SEUDONIMIZACIÓN OBLIGATORIA - CERO PII EN CLARO)
+  # ----------------------------------------------------------------------------
+  - id: registry.bank.customer
+    type: attribute_group
+    brief: >-
+      Atributos de referencia de cliente diseñados bajo Privacy-by-Design.
+      Prohíbe explícitamente nombres completos, DNI/RUC/CI, teléfonos o correos en texto plano.
+    attributes:
+      - id: bank.customer.id_hash
+        type: string
+        stability: stable
+        brief: >-
+          Identificador único de cliente (CIF / código de persona) seudonimizado mediante
+          HMAC-SHA256 con salt corporativo rotado por entorno.
+        note: >-
+          Nunca emitir el número de documento oficial (DNI, RUC, Pasaporte, SSN) en texto plano.
+        examples:
+          - "hmac_sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+        annotations:
+          data_classification: confidential
+          pii: true
+          pci_dss_scope: false
+          redaction_strategy: hmac_sha256
+
+      - id: bank.customer.segment
+        type:
+          members:
+            - id: retail
+              value: retail
+              brief: Banca personas / consumo masivo.
+              stability: stable
+            - id: affluent
+              value: affluent
+              brief: Banca exclusiva / preferente / patrimonial.
+              stability: stable
+            - id: sme
+              value: sme
+              brief: Pequeña y mediana empresa (PYME / MYPE).
+              stability: stable
+            - id: corporate
+              value: corporate
+              brief: Banca corporativa e institucional.
+              stability: stable
+        stability: stable
+        brief: Segmento comercial del cliente para priorización operativa y monitoreo de SLAs.
+        annotations:
+          data_classification: internal
+          pii: false
+          pci_dss_scope: false
+          redaction_strategy: none
+
+      - id: bank.customer.document_type
+        type:
+          members:
+            - id: national_id
+              value: national_id
+              brief: Documento nacional de identidad (DNI, RUT, CC, INE).
+              stability: stable
+            - id: tax_id
+              value: tax_id
+              brief: Registro tributario de empresa o persona (RUC, NIT, RFC).
+              stability: stable
+            - id: passport
+              value: passport
+              brief: Pasaporte.
+              stability: stable
+            - id: foreign_id
+              value: foreign_id
+              brief: Carné de extranjería o residencia.
+              stability: stable
+        stability: stable
+        brief: Tipo de documento utilizado en el proceso (sin incluir el número de documento).
+        annotations:
+          data_classification: public
+          pii: false
+          pci_dss_scope: false
+          redaction_strategy: none
+
+  # ----------------------------------------------------------------------------
+  # 3. PAGOS Y TRANSACCIONES FINANCIERAS (ISO 20022)
+  # ----------------------------------------------------------------------------
+  - id: registry.bank.payment
+    type: attribute_group
+    brief: Atributos de trazabilidad de pagos y movimientos financieros alineados con ISO 20022.
+    attributes:
+      - id: bank.transaction.id
+        type: string
+        stability: stable
+        brief: Identificador único interno de la transacción financiera dentro del banco.
+        examples:
+          - "TXN-20261130-0008491234"
+        annotations:
+          data_classification: internal
+          pii: false
+          pci_dss_scope: false
+          redaction_strategy: none
+
+      - id: bank.payment.uetr
+        type: string
+        stability: stable
+        brief: >-
+          Unique End-to-End Transaction Reference en formato UUIDv4 según estándar
+          ISO 20022 / SWIFT para trazabilidad interbancaria.
+        examples:
+          - "97ed4827-7b6f-4491-a06f-b548d5a7512d"
+        annotations:
+          data_classification: internal
+          pii: false
+          pci_dss_scope: false
+          redaction_strategy: none
+          standard_reference: ISO_20022
+
+      - id: bank.payment.rail
+        type:
+          members:
+            - id: internal_book
+              value: internal_book
+              brief: Transferencia entre cuentas del mismo banco (on-us).
+              stability: stable
+            - id: instant_payment
+              value: instant_payment
+              brief: Pagos inmediatos / billeteras / transferencias 24x7 (CCE, Yape/Plin, SPEI, Pix).
+              stability: stable
+            - id: ach
+              value: ach
+              brief: Transferencias diferidas vía cámara de compensación electrónica (ACH/CCE).
+              stability: stable
+            - id: rtgs
+              value: rtgs
+              brief: Liquidación bruta en tiempo real con el Banco Central (LBTR/RTGS).
+              stability: stable
+            - id: swift
+              value: swift
+              brief: Transferencias internacionales vía red SWIFT (MT / ISO 20022 pacs.008).
+              stability: stable
+            - id: card_network
+              value: card_network
+              brief: Red de marcas de tarjetas (Visa, Mastercard, Amex, Diners).
+              stability: stable
+        stability: stable
+        brief: Riel de pago o cámara de compensación utilizada para liquidar la operación.
+        annotations:
+          data_classification: public
+          pii: false
+          pci_dss_scope: false
+          redaction_strategy: none
+
+      - id: bank.transaction.currency
+        type: string
+        stability: stable
+        brief: Moneda de la operación según estándar ISO 4217 (3 letras mayúsculas).
+        examples:
+          - "PEN"
+          - "USD"
+          - "EUR"
+        annotations:
+          data_classification: public
+          pii: false
+          pci_dss_scope: false
+          redaction_strategy: none
+          standard_reference: ISO_4217
+
+      - id: bank.transaction.amount_bucket
+        type:
+          members:
+            - id: micro
+              value: micro
+              brief: Menor a 100 USD equivalentes.
+              stability: stable
+            - id: low
+              value: low
+              brief: Entre 100 y 1,000 USD equivalentes.
+              stability: stable
+            - id: medium
+              value: medium
+              brief: Entre 1,000 y 10,000 USD equivalentes.
+              stability: stable
+            - id: high
+              value: high
+              brief: Entre 10,000 y 100,000 USD equivalentes.
+              stability: stable
+            - id: institutional
+              value: institutional
+              brief: Mayor a 100,000 USD equivalentes.
+              stability: stable
+        stability: stable
+        brief: >-
+          Rango discretizado del monto transaccional para observabilidad técnica en Dynatrace
+          sin exponer montos exactos de patrimonio del cliente.
+        note: >-
+          Evita exponer datos patrimoniales exactos en logs técnicos enviados a observabilidad;
+          los montos exactos pertenecen a los sistemas contables y registros de negocio protegidos.
+        annotations:
+          data_classification: internal
+          pii: false
+          pci_dss_scope: false
+          redaction_strategy: none
+
+      - id: bank.transaction.status
+        type:
+          members:
+            - id: initiated
+              value: initiated
+              brief: Transacción recibida e iniciada por el canal.
+              stability: stable
+            - id: validated
+              value: validated
+              brief: Validaciones de formato, saldo y antifraude superadas.
+              stability: stable
+            - id: authorized
+              value: authorized
+              brief: Autorizada por el Core Bancario o emisor.
+              stability: stable
+            - id: settled
+              value: settled
+              brief: Liquidada y contabilizada definitivamente.
+              stability: stable
+            - id: rejected
+              value: rejected
+              brief: Rechazada por reglas de negocio, saldo insuficiente o control antifraude.
+              stability: stable
+            - id: reversed
+              value: reversed
+              brief: Reversada o extornada por fallo posterior o solicitud.
+              stability: stable
+            - id: timeout
+              value: timeout
+              brief: Tiempo de espera agotado contra el Core, cámara o red externa.
+              stability: stable
+        stability: stable
+        brief: Estado del ciclo de vida de la transacción financiera.
+        annotations:
+          data_classification: public
+          pii: false
+          pci_dss_scope: false
+          redaction_strategy: none
+
+      - id: bank.transaction.direction
+        type:
+          members:
+            - id: inbound
+              value: inbound
+              brief: Operación entrante (abono recibido desde tercero u otra entidad).
+              stability: stable
+            - id: outbound
+              value: outbound
+              brief: Operación saliente (cargo o transferencia enviada).
+              stability: stable
+            - id: internal
+              value: internal
+              brief: Movimiento interno entre cuentas o procesos propios.
+              stability: stable
+        stability: stable
+        brief: Sentido del flujo financiero de la transacción.
+        annotations:
+          data_classification: public
+          pii: false
+          pci_dss_scope: false
+          redaction_strategy: none
+
+  # ----------------------------------------------------------------------------
+  # 4. PRODUCTOS BANCARIOS Y TARJETAS (CONTROLES PCI-DSS v4.0)
+  # ----------------------------------------------------------------------------
+  - id: registry.bank.product_and_card
+    type: attribute_group
+    brief: >-
+      Atributos de productos financieros y tarjetas con controles estrictos PCI-DSS.
+      Está terminantemente prohibido definir o emitir PAN completo, CVV, CVC, PIN o Track Data.
+    attributes:
+      - id: bank.product.type
+        type:
+          members:
+            - id: checking_account
+              value: checking_account
+              brief: Cuenta corriente.
+              stability: stable
+            - id: savings_account
+              value: savings_account
+              brief: Cuenta de ahorros.
+              stability: stable
+            - id: credit_card
+              value: credit_card
+              brief: Tarjeta de crédito.
+              stability: stable
+            - id: debit_card
+              value: debit_card
+              brief: Tarjeta de débito.
+              stability: stable
+            - id: loan
+              value: loan
+              brief: Préstamo personal, hipotecario o comercial.
+              stability: stable
+            - id: term_deposit
+              value: term_deposit
+              brief: Depósito a plazo fijo.
+              stability: stable
+            - id: fx_wire
+              value: fx_wire
+              brief: Operación de cambio de divisas o giro internacional.
+              stability: stable
+        stability: stable
+        brief: Tipo de producto bancario involucrado en el evento.
+        annotations:
+          data_classification: public
+          pii: false
+          pci_dss_scope: false
+          redaction_strategy: none
+
+      - id: bank.account.id_masked
+        type: string
+        stability: stable
+        brief: Número de cuenta enmascarado mostrando exclusivamente los últimos 4 dígitos.
+        note: >-
+          Formato obligatorio: exactamente 4 asteriscos seguidos de 4 dígitos (****1234).
+          Prohibido registrar números de cuenta completos, CCI o IBAN sin enmascarar.
+        examples:
+          - "****4821"
+          - "****0094"
+        annotations:
+          data_classification: restricted_pci
+          pii: true
+          pci_dss_scope: true
+          redaction_strategy: mask_keep_last_4
+          validation_regex: "^\*{4}\d{4}$"
+
+      - id: bank.card.bin
+        type: string
+        stability: stable
+        brief: >-
+          Bank Identification Number (primeros 6 u 8 dígitos de la tarjeta).
+          Permitido por PCI-DSS para diagnóstico y ruteo siempre que no coexista con el PAN.
+        examples:
+          - "455788"
+          - "52184901"
+        annotations:
+          data_classification: internal
+          pii: false
+          pci_dss_scope: true
+          redaction_strategy: none
+          validation_regex: "^\d{6,8}$"
+
+      - id: bank.card.last4
+        type: string
+        stability: stable
+        brief: Últimos 4 dígitos de la tarjeta permitidos por PCI-DSS Req. 3.4 para trazabilidad.
+        examples:
+          - "9104"
+          - "3312"
+        annotations:
+          data_classification: restricted_pci
+          pii: true
+          pci_dss_scope: true
+          redaction_strategy: mask_keep_last_4
+          validation_regex: "^\d{4}$"
+
+      - id: bank.card.token_id
+        type: string
+        stability: stable
+        brief: Token de bóveda PCI (Vault Token) sustituto del PAN.
+        examples:
+          - "tok_pci_7a91bc4402ef"
+        annotations:
+          data_classification: confidential
+          pii: false
+          pci_dss_scope: true
+          redaction_strategy: none
+
+  # ----------------------------------------------------------------------------
+  # 5. CORE BANCARIO, MAINFRAME z/OS Y DIAGNÓSTICO DE ERRORES
+  # ----------------------------------------------------------------------------
+  - id: registry.bank.core_mainframe
+    type: attribute_group
+    brief: >-
+      Atributos de diagnóstico técnico y operativo para integraciones con Core Bancario,
+      OpenShift y Mainframe IBM Z / z/OS (complementa semantic-conventions-mainframe).
+    attributes:
+      - id: bank.mainframe.subsystem
+        type:
+          members:
+            - id: cics
+              value: cics
+              brief: Customer Information Control System (transaccional en línea).
+              stability: stable
+            - id: ims
+              value: ims
+              brief: Information Management System (transaccional / base de datos jerárquica).
+              stability: stable
+            - id: mq
+              value: mq
+              brief: IBM MQ for z/OS.
+              stability: stable
+            - id: db2
+              value: db2
+              brief: IBM Db2 for z/OS.
+              stability: stable
+            - id: batch_jes
+              value: batch_jes
+              brief: Procesamiento batch JES2/JES3 (JCL).
+              stability: stable
+            - id: racf
+              value: racf
+              brief: Resource Access Control Facility (auditoría de seguridad z/OS).
+              stability: stable
+        stability: stable
+        brief: Subsistema de Mainframe z/OS que originó o procesó el registro.
+        annotations:
+          data_classification: internal
+          pii: false
+          pci_dss_scope: false
+          redaction_strategy: none
+
+      - id: bank.mainframe.tran_id
+        type: string
+        stability: stable
+        brief: Identificador de transacción CICS/IMS o nombre del Job JCL en Mainframe.
+        examples:
+          - "PG01"
+          - "TRNF"
+          - "JOBCLOSE01"
+        annotations:
+          data_classification: internal
+          pii: false
+          pci_dss_scope: false
+          redaction_strategy: none
+
+      - id: bank.mainframe.return_code
+        type: string
+        stability: stable
+        brief: Código de retorno o abend de z/OS (RC, SQLCODE, MQRC o CICS ABEND).
+        examples:
+          - "RC=0008"
+          - "ABEND=ASRA"
+          - "SQLCODE=-911"
+          - "MQRC=2085"
+        annotations:
+          data_classification: internal
+          pii: false
+          pci_dss_scope: false
+          redaction_strategy: none
+
+      - id: bank.error.code
+        type: string
+        stability: stable
+        brief: >-
+          Código canónico de error técnico o funcional del banco (incluye códigos ISO 8583,
+          códigos de cámara o catálogo corporativo de errores).
+        examples:
+          - "ISO8583_51"
+          - "CORE_TIMEOUT_504"
+          - "INTEGRATION_MQ_UNAVAILABLE"
+          - "LIMIT_EXCEEDED_004"
+        annotations:
+          data_classification: public
+          pii: false
+          pci_dss_scope: false
+          redaction_strategy: none
+
+      - id: bank.error.retryable
+        type: boolean
+        stability: stable
+        brief: Indica si el error técnico es transitorio y susceptible de reintento automático.
+        annotations:
+          data_classification: public
+          pii: false
+          pci_dss_scope: false
+          redaction_strategy: none
+
+  # ----------------------------------------------------------------------------
+  # CONTRATOS DE LOG BANCARIO (PARA VALIDACIÓN EN WEAVER LIVE-CHECK)
+  # ----------------------------------------------------------------------------
+  - id: bank.log.technical.error
+    type: attribute_group
+    brief: >-
+      Contrato para logs técnicos WARN/ERROR/FATAL que son enrutados a Dynatrace
+      para observabilidad, correlación con PurePaths y alertas con Davis AI.
+    attributes:
+      - ref: log.category
+        requirement_level: required
+      - ref: data.classification
+        requirement_level: required
+      - ref: bank.domain
+        requirement_level: required
+      - ref: bank.correlation.id
+        requirement_level: required
+      - ref: bank.source.platform
+        requirement_level: required
+      - ref: error.type
+        requirement_level: required
+      - ref: bank.error.code
+        requirement_level: required
+      - ref: bank.error.retryable
+        requirement_level: recommended
+      - ref: bank.mainframe.subsystem
+        requirement_level:
+          conditionally_required: Si bank.source.platform es mainframe_zos.
+      - ref: bank.mainframe.tran_id
+        requirement_level:
+          conditionally_required: Si bank.source.platform es mainframe_zos.
+      - ref: bank.mainframe.return_code
+        requirement_level:
+          conditionally_required: Si existe código de retorno o abend en z/OS.
+
+  - id: bank.log.business.payment
+    type: attribute_group
+    brief: >-
+      Contrato para logs funcionales de negocio en procesos de pagos y transferencias.
+      Enrutados a Azure Storage Account para trazabilidad operativa y cumplimiento.
+    attributes:
+      - ref: log.category
+        requirement_level: required
+      - ref: data.classification
+        requirement_level: required
+      - ref: bank.domain
+        requirement_level: required
+      - ref: bank.correlation.id
+        requirement_level: required
+      - ref: bank.channel.type
+        requirement_level: required
+      - ref: bank.customer.id_hash
+        requirement_level: required
+      - ref: bank.transaction.id
+        requirement_level: required
+      - ref: bank.payment.rail
+        requirement_level: required
+      - ref: bank.transaction.currency
+        requirement_level: required
+      - ref: bank.transaction.status
+        requirement_level: required
+      - ref: bank.transaction.direction
+        requirement_level: recommended
+      - ref: bank.transaction.amount_bucket
+        requirement_level: recommended
+      - ref: bank.payment.uetr
+        requirement_level:
+          conditionally_required: Si el pago cursa por rieles ISO 20022 o SWIFT.
+      - ref: bank.account.id_masked
+        requirement_level:
+          conditionally_required: Si involucra una cuenta bancaria.

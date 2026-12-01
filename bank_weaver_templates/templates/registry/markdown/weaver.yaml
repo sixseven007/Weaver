@@ -1,0 +1,39 @@
+# ==============================================================================
+# OpenTelemetry Weaver Forge Config - Target: markdown
+# ==============================================================================
+# Uso:
+#   weaver registry generate \
+#     --registry ./ \
+#     --templates ./templates \
+#     markdown ./generated/docs
+# ==============================================================================
+
+params:
+  organization_name: "Arquitectura y Observabilidad Bancaria"
+  schema_version: "1.0.0"
+
+whitespace_control:
+  trim_blocks: true
+  lstrip_blocks: true
+
+templates:
+  - template: "bank_log_catalog.md.j2"
+    application_mode: single
+    file_name: "bank_log_catalog.md"
+    filter: >-
+      {
+        attribute_groups: [
+          .groups[]
+          | select(.id | startswith("registry.bank."))
+        ] | sort_by(.id),
+        contracts: [
+          .groups[]
+          | select(.id | startswith("bank.log."))
+        ] | sort_by(.id),
+        pii_summary: [
+          .groups[]
+          | select(.id | startswith("registry.bank."))
+          | .attributes[]
+          | select((.annotations.pii // false) == true or (.annotations.pci_dss_scope // false) == true)
+        ] | unique_by(.name) | sort_by(.name)
+      }

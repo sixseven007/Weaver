@@ -1,0 +1,84 @@
+# ==============================================================================
+# OpenTelemetry Weaver Forge Config - Target: otel-collector
+# ==============================================================================
+# Uso:
+#   weaver registry generate \
+#     --registry ./ \
+#     --templates ./templates \
+#     otel-collector ./generated/otel-collector
+#
+# Sobrescribir parámetros desde CLI (ejemplo QA o sin copia fría en Storage):
+#   weaver registry generate --registry ./ --templates ./templates \
+#     --param archive_dynatrace_logs_in_storage=false \
+#     --param azure_storage_container=enterprise-logs-qa \
+#     otel-collector ./generated/otel-collector
+# ==============================================================================
+
+params:
+  # Mantener copia de retención fría en Azure Storage también para WARN/ERROR enviados a Dynatrace
+  archive_dynatrace_logs_in_storage: true
+  # Contenedor destino en Azure Blob Storage (autenticado vía Managed Identity / OIDC)
+  azure_storage_container: "enterprise-logs"
+  # Política del procesador redaction: si es false, bloquea atributos fuera de la lista blanca
+  allow_unlisted_attributes: true
+  # Incluir métricas internas de telemetría del Collector
+  enable_collector_telemetry: true
+
+whitespace_control:
+  trim_blocks: true
+  lstrip_blocks: true
+
+templates:
+  # 1. Configuración completa del OTel Collector Gateway (Sanitización PII + Enrutamiento Dual)
+  - template: "otel-collector-gateway.yaml.j2"
+    application_mode: single
+    file_name: "otel-collector-gateway.yaml"
+    filter: >-
+      {
+        bank_attributes: [
+          .groups[]
+          | select(.id | startswith("registry.bank."))
+          | .attributes[]
+        ] | unique_by(.name) | sort_by(.name),
+        pii_attributes: [
+          .groups[]
+          | select(.id | startswith("registry.bank."))
+          | .attributes[]
+          | select((.annotations.pii // false) == true)
+        ] | unique_by(.name) | sort_by(.name),
+        masked_attributes: [
+          .groups[]
+          | select(.id | startswith("registry.bank."))
+          | .attributes[]
+          | select((.annotations.validation_regex // "") != "")
+        ] | unique_by(.name) | sort_by(.name),
+        required_governance_attrs: [
+          .groups[]
+          | select(.id == "bank.log.governance.base")
+          | .attributes[]
+          | select(.requirement_level == "required")
+          | .name
+        ] | unique | sort,
+        required_audit_attrs: [
+          .groups[]
+          | select(.id == "bank.log.audit.regulatory")
+          | .attributes[]
+          | select(.requirement_level == "required")
+          | .name
+        ] | unique | sort
+      }
+
+  # 2. Configuración del OTel Collector Edge / DaemonSet (OpenShift y VMs: descarte temprano DEBUG/NONE)
+  - template: "otel-collector-edge.yaml.j2"
+    application_mode: single
+    file_name: "otel-collector-edge.yaml"
+    filter: >-
+      {
+        bank_attributes_count: (
+          [
+            .groups[]
+            | select(.id | startswith("registry.bank."))
+            | .attributes[]
+          ] | unique_by(.name) | length
+        )
+      }

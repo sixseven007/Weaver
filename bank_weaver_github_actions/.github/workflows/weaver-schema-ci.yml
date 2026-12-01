@@ -1,0 +1,391 @@
+name: Bank Telemetry Schema-as-Code (OpenTelemetry Weaver CI/CD)
+
+on:
+  pull_request:
+    branches:
+      - main
+      - "release/*"
+    paths:
+      - "registry_manifest.yaml"
+      - "model/**"
+      - "policies/**"
+      - "templates/**"
+      - ".weaver.toml"
+      - "tests/**"
+      - ".github/workflows/weaver-schema-ci.yml"
+  push:
+    branches:
+      - main
+    paths:
+      - "registry_manifest.yaml"
+      - "model/**"
+      - "policies/**"
+      - "templates/**"
+      - ".weaver.toml"
+  workflow_dispatch:
+    inputs:
+      target_env:
+        description: "Entorno objetivo para generación de artefactos"
+        required: true
+        default: "prod"
+        type: choice
+        options:
+          - prod
+          - qa
+      archive_dynatrace_logs_in_storage:
+        description: "Guardar copia fría en Azure Storage de WARN/ERROR enviados a Dynatrace"
+        required: true
+        default: true
+        type: boolean
+      allow_unlisted_attributes:
+        description: "Permitir atributos no declarados en redaction (false = allowlist estricta)"
+        required: true
+        default: true
+        type: boolean
+
+permissions:
+  contents: read
+  pull-requests: write
+  # Habilitar id-token: write solo si activas la publicación a Azure Storage vía OIDC en publish-release-artifacts
+  id-token: write
+
+concurrency:
+  group: weaver-schema-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  WEAVER_VERSION: "v0.26.1"
+  OTEL_COLLECTOR_IMAGE: "otel/opentelemetry-collector-contrib:0.120.0"
+  SCHEMA_VERSION: "1.0.0"
+
+jobs:
+  # ============================================================================
+  # JOB 1: Validación estática del diccionario y políticas Rego PCI-DSS / PII
+  # ============================================================================
+  validate-schema:
+    name: "1. Validate Registry & Rego Policies"
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Setup OpenTelemetry Weaver
+        uses: open-telemetry/weaver/.github/actions/setup-weaver@v0.26.1
+        with:
+          version: ${{ env.WEAVER_VERSION }}
+
+      - name: Run weaver registry check (Static PCI-DSS / PII / Naming Guardrails)
+        run: |
+          weaver registry check \
+            --registry ./ \
+            --policy ./policies/static \
+            --future \
+            --diagnostic-format gh_workflow_command
+
+      - name: Collect registry statistics
+        run: |
+          mkdir -p reports
+          weaver registry stats \
+            --registry ./ \
+            --output json > reports/registry_stats.json
+
+          {
+            echo "## Resumen del Diccionario Bancario (OpenTelemetry Weaver)"
+            echo ""
+            echo "- **Validación estática (`policies/static`):** Aprobada sin violaciones PCI-DSS/PII ni de nomenclatura."
+            echo "- **Estadísticas del registro:**"
+            echo '```json'
+            cat reports/registry_stats.json
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # ============================================================================
+  # JOB 2: Detección de cambios incompatibles (Breaking Changes vs. main)
+  # ============================================================================
+  detect-breaking-changes:
+    name: "2. Schema Diff & Breaking Changes"
+    if: github.event_name == 'pull_request'
+    needs: validate-schema
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout PR head
+        uses: actions/checkout@v4
+        with:
+          path: head-registry
+          persist-credentials: false
+
+      - name: Checkout base branch (baseline)
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.base_ref }}
+          path: base-registry
+          persist-credentials: false
+
+      - name: Setup OpenTelemetry Weaver
+        uses: open-telemetry/weaver/.github/actions/setup-weaver@v0.26.1
+        with:
+          version: ${{ env.WEAVER_VERSION }}
+
+      - name: Compute registry diff against baseline
+        id: schema_diff
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          mkdir -p reports
+          weaver registry diff \
+            --registry ./head-registry \
+            --baseline-registry ./base-registry \
+            --output json > reports/schema_diff.json
+
+          python3 - <<'PY'
+          import json, os, pathlib
+
+          diff_path = pathlib.Path("reports/schema_diff.json")
+          data = json.loads(diff_path.read_text(encoding="utf-8"))
+
+          # Inspeccionar eliminaciones o renombres que puedan romper alertas DQL en Dynatrace
+          raw_text = json.dumps(data, indent=2, ensure_ascii=False)
+          breaking_markers = []
+          def walk(obj, trail=""):
+              if isinstance(obj, dict):
+                  for k, v in obj.items():
+                      key_lower = k.lower()
+                      if key_lower in ("removed", "renamed", "type_changed") and v:
+                          breaking_markers.append(f"{trail}.{k}: {len(v) if isinstance(v, list) else v}")
+                      walk(v, f"{trail}.{k}" if trail else k)
+              elif isinstance(obj, list):
+                  for idx, item in enumerate(obj):
+                      walk(item, f"{trail}[{idx}]")
+
+          walk(data)
+          summary_lines = [
+              "## Comparativa de Esquema (`weaver registry diff`)",
+              "",
+              f"- **Rama base:** `{os.environ.get('BASE_REF', 'main')}`",
+              f"- **Posibles breaking changes detectados:** `{len(breaking_markers)}`",
+          ]
+          if breaking_markers:
+              summary_lines.append("")
+              summary_lines.append("> **Alerta de Gobernanza:** Se detectaron eliminaciones o cambios de tipo que pueden romper tableros DQL en Dynatrace o consultas en Azure Storage:")
+              for item in breaking_markers:
+                  summary_lines.append(f"> - `{item}`")
+
+          pathlib.Path("reports/diff_summary.md").write_text("\n".join(summary_lines) + "\n", encoding="utf-8")
+          if "GITHUB_OUTPUT" in os.environ:
+              with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+                  out.write(f"breaking_count={len(breaking_markers)}\n")
+          PY
+
+          cat reports/diff_summary.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload schema diff artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: weaver-schema-diff
+          path: reports/
+
+      - name: Comment diff summary on Pull Request
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            const body = fs.readFileSync('reports/diff_summary.md', 'utf8');
+            await github.rest.issues.createComment({
+              issue_number: context.issue.number,
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              body: body
+            });
+
+  # ============================================================================
+  # JOB 3: Generación y validación de OTel Collector Configs + Catálogo Markdown
+  # ============================================================================
+  generate-and-verify-artifacts:
+    name: "3. Generate Collector Configs & Markdown Catalog"
+    needs: validate-schema
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Setup OpenTelemetry Weaver
+        uses: open-telemetry/weaver/.github/actions/setup-weaver@v0.26.1
+        with:
+          version: ${{ env.WEAVER_VERSION }}
+
+      - name: Generate OTel Collector configs (PROD profile)
+        env:
+          ARCHIVE_IN_STORAGE: ${{ inputs.archive_dynatrace_logs_in_storage != '' && inputs.archive_dynatrace_logs_in_storage || 'true' }}
+          ALLOW_UNLISTED: ${{ inputs.allow_unlisted_attributes != '' && inputs.allow_unlisted_attributes || 'true' }}
+        run: |
+          weaver registry generate \
+            --registry ./ \
+            --templates ./templates \
+            --param "archive_dynatrace_logs_in_storage=${ARCHIVE_IN_STORAGE}" \
+            --param "allow_unlisted_attributes=${ALLOW_UNLISTED}" \
+            --param "azure_storage_container=enterprise-logs-prod" \
+            otel-collector ./generated/otel-collector-prod
+
+      - name: Generate OTel Collector configs (QA strict allowlist profile)
+        run: |
+          weaver registry generate \
+            --registry ./ \
+            --templates ./templates \
+            --param "archive_dynatrace_logs_in_storage=false" \
+            --param "allow_unlisted_attributes=false" \
+            --param "azure_storage_container=enterprise-logs-qa" \
+            otel-collector ./generated/otel-collector-qa
+
+      - name: Generate Corporate Bank Log Catalog (Markdown)
+        run: |
+          weaver registry generate \
+            --registry ./ \
+            --templates ./templates \
+            --param "organization_name=Arquitectura y Observabilidad Bancaria" \
+            --param "schema_version=${SCHEMA_VERSION}" \
+            markdown ./generated/docs
+
+      - name: Validate generated OTel Collector YAML with otelcol-contrib
+        run: |
+          for cfg in \
+            generated/otel-collector-prod/otel-collector-gateway.yaml \
+            generated/otel-collector-prod/otel-collector-edge.yaml \
+            generated/otel-collector-qa/otel-collector-gateway.yaml \
+            generated/otel-collector-qa/otel-collector-edge.yaml; do
+            echo "Validando configuración: ${cfg}"
+            docker run --rm \
+              -e KAFKA_BROKERS="kafka-corp.internal:9093" \
+              -e DT_ENV_ID="abc12345" \
+              -e DT_LOG_INGEST_TOKEN="dt0c01.dummy.token" \
+              -e AZURE_STORAGE_ACCOUNT="stbanklogsprod01" \
+              -e OTEL_GATEWAY_ENDPOINT="otel-gateway.observability.svc:4317" \
+              -v "${PWD}/${cfg}:/etc/otelcol-contrib/config.yaml:ro" \
+              "${OTEL_COLLECTOR_IMAGE}" \
+              validate --config=/etc/otelcol-contrib/config.yaml
+          done
+
+      - name: Upload generated artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: bank-telemetry-generated-artifacts
+          path: generated/
+
+  # ============================================================================
+  # JOB 4: Auditoría en vivo (Weaver Live-Check QA + Test negativo de Guardrails)
+  # ============================================================================
+  qa-live-check-gate:
+    name: "4. QA Live-Check & PII Guardrail Tests"
+    needs: generate-and-verify-artifacts
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Setup OpenTelemetry Weaver
+        uses: open-telemetry/weaver/.github/actions/setup-weaver@v0.26.1
+        with:
+          version: ${{ env.WEAVER_VERSION }}
+
+      - name: Run automated Positive & Negative PII/PCI Rego Live-Check Tests
+        run: |
+          chmod +x ./tests/run_guardrail_tests.sh
+          ./tests/run_guardrail_tests.sh
+
+      - name: Start Weaver live-check OTLP listener (QA integration gate)
+        id: live-check
+        uses: open-telemetry/weaver/.github/actions/weaver-live-check-start@v0.26.1
+        with:
+          registry: "./"
+          config: ".weaver.toml"
+          diagnostic-format: "gh_workflow_command"
+
+      - name: Emit synthetic registry telemetry & verify OTLP ingestion
+        env:
+          OTEL_EXPORTER_OTLP_ENDPOINT: ${{ steps.live-check.outputs.otlp-grpc-endpoint }}
+        run: |
+          # Sustituir o complementar este paso con las pruebas de integración de tus servicios en OpenShift/AKS
+          # apuntando OTEL_EXPORTER_OTLP_ENDPOINT=${{ steps.live-check.outputs.otlp-grpc-endpoint }}
+          weaver registry emit \
+            --registry ./ \
+            --endpoint "${OTEL_EXPORTER_OTLP_ENDPOINT}"
+
+      - name: Stop Weaver live-check & gate on violations
+        if: always()
+        uses: open-telemetry/weaver/.github/actions/weaver-live-check-stop@v0.26.1
+        with:
+          fail-on: violation
+
+      - name: Upload live-check compliance report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: weaver-live-check-report
+          path: ${{ steps.live-check.outputs.state-dir }}
+          if-no-files-found: warn
+
+  # ============================================================================
+  # JOB 5: Empaquetado y publicación oficial en main (GitOps / Azure OIDC)
+  # ============================================================================
+  publish-release-artifacts:
+    name: "5. Package Registry & Publish Release Artifacts"
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs:
+      - generate-and-verify-artifacts
+      - qa-live-check-gate
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Setup OpenTelemetry Weaver
+        uses: open-telemetry/weaver/.github/actions/setup-weaver@v0.26.1
+        with:
+          version: ${{ env.WEAVER_VERSION }}
+
+      - name: Download generated artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: bank-telemetry-generated-artifacts
+          path: release-bundle/
+
+      - name: Package self-contained Weaver registry artifact
+        run: |
+          mkdir -p release-bundle/registry-package
+          weaver registry package \
+            --registry ./ \
+            --output release-bundle/registry-package
+
+      - name: Upload release bundle for GitOps (AKS / OpenShift / ArgoCD)
+        uses: actions/upload-artifact@v4
+        with:
+          name: bank-telemetry-release-${{ env.SCHEMA_VERSION }}-${{ github.sha }}
+          path: release-bundle/
+          retention-days: 90
+
+      # ------------------------------------------------------------------------
+      # OPCIONAL: Publicar catálogo y configs en Azure Storage Account usando OIDC
+      # (Zero Secrets: requiere Federated Credential en Entra ID para este repo)
+      # ------------------------------------------------------------------------
+      # - name: Azure Login (OIDC Federated Identity)
+      #   uses: azure/login@v2
+      #   with:
+      #     client-id: ${{ secrets.AZURE_CLIENT_ID }}
+      #     tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+      #     subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      #
+      # - name: Publish catalog and Collector configs to Azure Blob Storage
+      #   run: |
+      #     az storage blob upload-batch \
+      #       --auth-mode login \
+      #       --account-name "${{ vars.AZURE_CONFIG_STORAGE_ACCOUNT }}" \
+      #       --destination "telemetry-governance/${{ env.SCHEMA_VERSION }}" \
+      #       --source ./release-bundle \
+      #       --overwrite true

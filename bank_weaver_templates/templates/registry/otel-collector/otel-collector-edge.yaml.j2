@@ -1,0 +1,87 @@
+{# =============================================================================
+   Plantilla Jinja2 de OpenTelemetry Weaver -> OTel Collector Edge / DaemonSet
+   Desplegado en nodos OpenShift y VMs On-Premise/Cloud junto a Dynatrace OneAgent.
+   Función: descartar DEBUG/TRACE/NONE en origen y preservar trace_id/span_id de OneAgent.
+   ============================================================================= -#}
+# ==============================================================================
+# ARCHIVO AUTOGENERADO POR OPENTELEMETRY WEAVER - NO EDITAR MANUALMENTE
+# Perfil: Edge Collector (OpenShift DaemonSet / VMs Linux On-Premise & Cloud)
+# Atributos corporativos registrados en catálogo: {{ ctx.bank_attributes_count }}
+# ==============================================================================
+
+receivers:
+  filelog/containers:
+    include:
+      - "/var/log/pods/*/*/*.log"
+    exclude:
+      - "/var/log/pods/kube-system_*/*/*.log"
+      - "/var/log/pods/openshift-*_*/*/*.log"
+    start_at: end
+    include_file_path: true
+    operators:
+      - type: container
+        id: container-parser
+      - type: json_parser
+        id: json-body-parser
+        if: 'body matches "^\\{"'
+        parse_to: attributes
+        timestamp:
+          parse_from: attributes.timestamp
+          layout_type: iso8601
+        severity:
+          parse_from: attributes.level
+      # Preservar correlación Trace <-> Log inyectada por Dynatrace OneAgent Log Enrichment
+      - type: trace_parser
+        id: oneagent-trace-correlator
+        trace_id:
+          parse_from: attributes["dt.trace_id"]
+        span_id:
+          parse_from: attributes["dt.span_id"]
+
+processors:
+  memory_limiter:
+    check_interval: 1s
+    limit_mib: 512
+    spike_limit_mib: 128
+
+  k8sattributes:
+    auth_type: "serviceAccount"
+    extract:
+      metadata:
+        - k8s.namespace.name
+        - k8s.pod.name
+        - k8s.deployment.name
+        - k8s.node.name
+
+  # Descarte temprano en el Edge: evita consumo de red y CPU en Gateway para DEBUG/TRACE/NONE
+  filter/drop_debug_and_none_at_edge:
+    error_mode: ignore
+    logs:
+      log_record:
+        - 'severity_number <= 8'
+        - 'IsMatch(severity_text, "(?i)^(debug|trace|none|unspecified|)$")'
+
+  batch:
+    send_batch_size: 1024
+    timeout: 2s
+
+exporters:
+  otlp/gateway:
+    endpoint: "${env:OTEL_GATEWAY_ENDPOINT}"
+    compression: gzip
+    tls:
+      insecure: false
+      ca_file: "/etc/otel/certs/bank-ca.crt"
+
+service:
+  pipelines:
+    logs:
+      receivers:
+        - filelog/containers
+      processors:
+        - memory_limiter
+        - k8sattributes
+        - filter/drop_debug_and_none_at_edge
+        - batch
+      exporters:
+        - otlp/gateway

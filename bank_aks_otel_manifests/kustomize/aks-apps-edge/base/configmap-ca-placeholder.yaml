@@ -1,0 +1,11 @@
+# Reemplazar el certificado CA interno corporativo (que firma el certificado TLS del Gateway)
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: bank-internal-ca-bundle
+  namespace: observability-edge
+data:
+  bank-internal-ca.crt: |
+    -----BEGIN CERTIFICATE-----
+    REPLACE_WITH_BANK_INTERNAL_ROOT_OR_INTERMEDIATE_CA_CERT
+    -----END CERTIFICATE-----

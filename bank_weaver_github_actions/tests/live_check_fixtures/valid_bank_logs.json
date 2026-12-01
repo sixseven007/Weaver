@@ -1,0 +1,116 @@
+[
+  {
+    "log": {
+      "severity_number": 17,
+      "severity_text": "ERROR",
+      "body": "Timeout al invocar transacción CICS PG01 en Core Bancario.",
+      "attributes": [
+        {
+          "name": "log.category",
+          "value": "technical"
+        },
+        {
+          "name": "data.classification",
+          "value": "internal"
+        },
+        {
+          "name": "bank.domain",
+          "value": "payments"
+        },
+        {
+          "name": "bank.correlation.id",
+          "value": "b4e9c7a1-52d0-4f8b-9a21-6c8e0f123456"
+        },
+        {
+          "name": "bank.source.platform",
+          "value": "mainframe_zos"
+        },
+        {
+          "name": "error.type",
+          "value": "CoreTimeoutException"
+        },
+        {
+          "name": "bank.error.code",
+          "value": "CORE_TIMEOUT_504"
+        },
+        {
+          "name": "bank.mainframe.subsystem",
+          "value": "cics"
+        },
+        {
+          "name": "bank.mainframe.tran_id",
+          "value": "PG01"
+        },
+        {
+          "name": "bank.mainframe.return_code",
+          "value": "RC=0008"
+        }
+      ]
+    }
+  },
+  {
+    "log": {
+      "severity_number": 9,
+      "severity_text": "INFO",
+      "body": "Actualización de límite diario de transferencia aprobada bajo control dual.",
+      "attributes": [
+        {
+          "name": "log.category",
+          "value": "audit"
+        },
+        {
+          "name": "data.classification",
+          "value": "confidential"
+        },
+        {
+          "name": "bank.domain",
+          "value": "payments"
+        },
+        {
+          "name": "bank.correlation.id",
+          "value": "97ed4827-7b6f-4491-a06f-b548d5a7512d"
+        },
+        {
+          "name": "bank.source.platform",
+          "value": "openshift"
+        },
+        {
+          "name": "audit.identity",
+          "value": "usr_operador_4412"
+        },
+        {
+          "name": "audit.identity_type",
+          "value": "human_user"
+        },
+        {
+          "name": "audit.action",
+          "value": "update"
+        },
+        {
+          "name": "audit.result",
+          "value": "success"
+        },
+        {
+          "name": "bank.audit.resource.type",
+          "value": "payment_limit_policy"
+        },
+        {
+          "name": "bank.audit.resource.id",
+          "value": "acct_mask:****4821"
+        },
+        {
+          "name": "bank.audit.origin.ip",
+          "value": "10.42.18.25"
+        },
+        {
+          "name": "bank.account.id_masked",
+          "value": "****4821"
+        },
+        {
+          "name": "bank.customer.id_hash",
+          "value": "hmac_sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+        }
+      ]
+    }
+  }
+]

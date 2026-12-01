@@ -1,0 +1,43 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: otel-collector-gateway-netpol
+  namespace: observability-gateway
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: otel-collector-gateway
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    # Permitir tráfico OTLP TLS exclusivamente desde redes internas (AKS Apps, OpenShift, On-Premise)
+    - from:
+        - ipBlock:
+            cidr: 10.0.0.0/8
+        - ipBlock:
+            cidr: 172.16.0.0/12
+      ports:
+        - protocol: TCP
+          port: 4317
+        - protocol: TCP
+          port: 4318
+  egress:
+    # DNS interno del clúster
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    # Salida HTTPS 443 hacia:
+    #   - Private Endpoint de Azure Storage Account (*.blob.core.windows.net -> 10.x.x.x)
+    #   - Private Endpoint de Azure Key Vault
+    #   - Microsoft Entra ID (intercambio de token OIDC Workload Identity)
+    #   - Dynatrace SaaS / ActiveGate OTLP
+    - ports:
+        - protocol: TCP
+          port: 443

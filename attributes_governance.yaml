@@ -1,0 +1,326 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/open-telemetry/weaver/refs/heads/main/schemas/semconv.schema.json
+# ==============================================================================
+# GOBIERNO, ENRUTAMIENTO DUAL Y CLASIFICACIÓN DE DATOS (BANCA)
+# ==============================================================================
+# Define los atributos obligatorios de control para:
+#   1. Filtrar DEBUG/TRACE/NONE en OpenTelemetry Collector.
+#   2. Enrutar logs técnicos WARN/ERROR/FATAL a Dynatrace y el resto a Azure Storage.
+#   3. Aplicar reglas de privacidad (PII/PCI) y trazabilidad entre OpenShift, Cloud y Mainframe.
+
+groups:
+  - id: registry.bank.governance
+    type: attribute_group
+    brief: >-
+      Atributos corporativos de gobierno, enrutamiento dual, clasificación de seguridad
+      y cumplimiento de esquema aplicados transversalmente a todos los logs del banco.
+    attributes:
+      - id: log.category
+        type:
+          members:
+            - id: technical
+              value: technical
+              brief: >-
+                Logs técnicos operativos (excepciones, timeouts, salud de integraciones).
+                Elegibles para envío a Dynatrace cuando severity >= WARN (13).
+              stability: stable
+            - id: audit
+              value: audit
+              brief: >-
+                Logs de auditoría regulatoria (PCI-DSS, SOX, cambios administrativos).
+                Almacenados en Azure Storage Account con política WORM/inmutabilidad.
+              stability: stable
+            - id: business
+              value: business
+              brief: >-
+                Eventos funcionales de negocio (estados de pagos, altas, aprobaciones).
+                Almacenados en Azure Storage Account para trazabilidad y analítica.
+              stability: stable
+            - id: security
+              value: security
+              brief: >-
+                Eventos de ciberseguridad (autenticación, autorización, bloqueos WAF/IAM).
+                Enrutados a Azure Storage Account y/o SIEM corporativo.
+              stability: stable
+        stability: stable
+        brief: Clasificación funcional obligatoria que determina el enrutamiento en el OTel Collector Gateway.
+        note: >-
+          Los logs sin este atributo serán marcados con bank.schema.compliance=false y enviados
+          únicamente a Azure Storage Account hasta su remediación por el equipo propietario.
+        annotations:
+          data_classification: public
+          pii: false
+          pci_dss_scope: false
+          redaction_strategy: none
+          routing_key: true
+          dynatrace_alignment: custom_routing_attribute
+
+      - id: data.classification
+        type:
+          members:
+            - id: public
+              value: public
+              brief: Información pública sin restricciones de acceso ni datos de clientes.
+              stability: stable
+            - id: internal
+              value: internal
+              brief: Información operativa interna del banco sin PII ni datos de tarjetas.
+              stability: stable
+            - id: confidential
+              value: confidential
+              brief: >-
+                Contiene referencias sensibles o PII previamente seudonimizada/enmascarada.
+                Requiere cifrado en tránsito y reposo con control RBAC estricto.
+              stability: stable
+            - id: restricted_pci
+              value: restricted_pci
+              brief: >-
+                Registro dentro del alcance PCI-DSS (CDE). Prohibido incluir PAN completo,
+                CVV/CVC, PIN o Track Data en texto plano.
+              stability: stable
+        stability: stable
+        brief: Nivel de clasificación de seguridad de la información del registro de log.
+        annotations:
+          data_classification: public
+          pii: false
+          pci_dss_scope: true
+          redaction_strategy: none
+          dynatrace_alignment: dt.security_context
+
+      - id: bank.domain
+        type:
+          members:
+            - id: payments
+              value: payments
+              brief: Pagos locales, internacionales, transferencias, cámaras de compensación (BIAN Payment Execution).
+              stability: stable
+            - id: cards
+              value: cards
+              brief: Emisión, adquirencia, autorización y liquidación de tarjetas (BIAN Card Management).
+              stability: stable
+            - id: accounts
+              value: accounts
+              brief: Cuentas corrientes, ahorros, saldos y movimientos (BIAN Current Account / Savings).
+              stability: stable
+            - id: lending
+              value: lending
+              brief: Créditos hipotecarios, consumo, préstamos comerciales y cobranzas (BIAN Consumer Loan).
+              stability: stable
+            - id: channels
+              value: channels
+              brief: Banca móvil, banca web, ATMs, POS, sucursales y Open Banking (BIAN Channel Management).
+              stability: stable
+            - id: fraud_and_aml
+              value: fraud_and_aml
+              brief: Prevención de fraude, monitoreo transaccional y PLAFT/AML (BIAN Fraud Diagnosis).
+              stability: stable
+            - id: customer_kyc
+              value: customer_kyc
+              brief: Gestión de clientes, onboarding digital y KYC (BIAN Party Reference Data).
+              stability: stable
+            - id: treasury_markets
+              value: treasury_markets
+              brief: Tesorería, divisas FX, inversiones y mercado de capitales (BIAN Market Operations).
+              stability: stable
+            - id: core_integration
+              value: core_integration
+              brief: Servicios de integración, ESB, mensajería en OpenShift y conectores Mainframe.
+              stability: stable
+            - id: platform_security
+              value: platform_security
+              brief: Identidad, IAM, bóvedas de secretos, certificados y plataforma base.
+              stability: stable
+        stability: stable
+        brief: Dominio de negocio bancario basado en el marco de referencia BIAN.
+        annotations:
+          data_classification: public
+          pii: false
+          pci_dss_scope: false
+          redaction_strategy: none
+          standard_reference: BIAN
+
+      - id: bank.correlation.id
+        type: string
+        stability: stable
+        brief: >-
+          Identificador único de correlación de negocio propagado extremo a extremo
+          entre canales digitales, servicios en OpenShift, Azure Cloud y Mainframe z/OS.
+        note: >-
+          Complementa al trace_id W3C de OpenTelemetry/OneAgent en saltos asíncronos,
+          procesos batch o sistemas legados donde no existe propagación nativa de traceparent.
+        examples:
+          - "b4e9c7a1-52d0-4f8b-9a21-6c8e0f123456"
+          - "corr-20261130-984512003"
+        annotations:
+          data_classification: internal
+          pii: false
+          pci_dss_scope: false
+          redaction_strategy: none
+
+      - id: bank.source.platform
+        type:
+          members:
+            - id: openshift
+              value: openshift
+              brief: Servicios de integración y microservicios desplegados en Red Hat OpenShift.
+              stability: stable
+            - id: azure_aks
+              value: azure_aks
+              brief: Cargas nativas de nube ejecutadas en Azure Kubernetes Service.
+              stability: stable
+            - id: azure_paas
+              value: azure_paas
+              brief: Servicios PaaS en Azure (APIM, Azure Functions, Container Apps, Data Factory).
+              stability: stable
+            - id: onprem_vm
+              value: onprem_vm
+              brief: Aplicaciones legadas o middleware en servidores Linux/Windows On-Premise.
+              stability: stable
+            - id: mainframe_zos
+              value: mainframe_zos
+              brief: Subsistemas IBM Z / z/OS (CICS, IMS, MQ, DB2, Batch JCL, SYSLOG).
+              stability: stable
+        stability: stable
+        brief: Plataforma tecnológica de origen del registro para segmentación operativa y de costos.
+        annotations:
+          data_classification: public
+          pii: false
+          pci_dss_scope: false
+          redaction_strategy: none
+
+      - id: bank.application.cmdb_id
+        type: string
+        stability: stable
+        brief: Código único de la aplicación en la CMDB corporativa para asignación de propietarios y SLAs.
+        examples:
+          - "APP-00412"
+          - "CI-CORE-PAGOS-01"
+        annotations:
+          data_classification: internal
+          pii: false
+          pci_dss_scope: false
+          redaction_strategy: none
+
+      - id: bank.country.code
+        type: string
+        stability: stable
+        brief: Código de país de la subsidiaria bancaria en formato ISO 3166-1 alpha-2.
+        examples:
+          - "PE"
+          - "CL"
+          - "CO"
+          - "MX"
+        annotations:
+          data_classification: public
+          pii: false
+          pci_dss_scope: false
+          redaction_strategy: none
+          standard_reference: ISO_3166_1
+
+      - id: bank.schema.version
+        type: string
+        stability: stable
+        brief: Versión del diccionario corporativo OpenTelemetry Weaver con la que se emitió el log.
+        examples:
+          - "1.0.0"
+          - "1.2.0"
+        annotations:
+          data_classification: public
+          pii: false
+          pci_dss_scope: false
+          redaction_strategy: none
+
+      - id: bank.schema.compliance
+        type: boolean
+        stability: stable
+        brief: >-
+          Indicador calculado automáticamente por el OTel Collector Gateway que certifica
+          si el log cumple con los atributos obligatorios del diccionario corporativo.
+        note: >-
+          Se usa en tableros de gobierno para medir la adopción por dominio y detectar
+          desvíos de esquema (schema drift) en aplicaciones legadas.
+        annotations:
+          data_classification: internal
+          pii: false
+          pci_dss_scope: false
+          redaction_strategy: none
+          set_by: otel_collector_gateway
+
+      - id: bank.pii.redacted
+        type: boolean
+        stability: stable
+        brief: >-
+          Indica si el OTel Collector Gateway aplicó enmascaramiento de patrones sensibles
+          (PAN, DNI, correo, JWT o secretos) sobre el cuerpo o atributos del registro.
+        note: >-
+          Un valor true en producción debe disparar una alerta de gobernanza hacia el equipo
+          dueño de la aplicación para corregir el origen del log (Shift-Left).
+        annotations:
+          data_classification: internal
+          pii: false
+          pci_dss_scope: true
+          redaction_strategy: none
+          set_by: otel_collector_gateway
+
+      - id: bank.routing.destination
+        type:
+          members:
+            - id: dynatrace_and_storage
+              value: dynatrace_and_storage
+              brief: Enviado a Dynatrace (observabilidad en tiempo real) y archivado en Azure Storage.
+              stability: stable
+            - id: storage_only
+              value: storage_only
+              brief: Enviado exclusivamente a Azure Storage Account (INFO, auditoría o negocio).
+              stability: stable
+            - id: dynatrace_only
+              value: dynatrace_only
+              brief: Enviado exclusivamente a Dynatrace (solo si política local excluye copia fría).
+              stability: stable
+        stability: stable
+        brief: Trazabilidad del destino final asignado al registro por el OTel Collector Gateway.
+        annotations:
+          data_classification: internal
+          pii: false
+          pci_dss_scope: false
+          redaction_strategy: none
+          set_by: otel_collector_gateway
+
+  # ----------------------------------------------------------------------------
+  # CONTRATO BASE OBLIGATORIO PARA TODOS LOS LOGS DEL BANCO
+  # ----------------------------------------------------------------------------
+  - id: bank.log.governance.base
+    type: attribute_group
+    brief: >-
+      Contrato mínimo obligatorio que debe cumplir cualquier log retenido en la
+      plataforma (Dynatrace o Azure Storage) tras descartar DEBUG, TRACE y NONE.
+    attributes:
+      - ref: service.name
+        requirement_level: required
+      - ref: service.version
+        requirement_level: recommended
+      - ref: deployment.environment.name
+        requirement_level: required
+      - ref: host.name
+        requirement_level: required
+      - ref: log.category
+        requirement_level: required
+      - ref: data.classification
+        requirement_level: required
+      - ref: bank.domain
+        requirement_level: required
+      - ref: bank.correlation.id
+        requirement_level: required
+      - ref: bank.source.platform
+        requirement_level: required
+      - ref: bank.application.cmdb_id
+        requirement_level: recommended
+      - ref: bank.country.code
+        requirement_level: recommended
+      - ref: bank.schema.version
+        requirement_level: recommended
+      - ref: bank.schema.compliance
+        requirement_level: opt_in
+      - ref: bank.pii.redacted
+        requirement_level: opt_in
+      - ref: bank.routing.destination
+        requirement_level: opt_in

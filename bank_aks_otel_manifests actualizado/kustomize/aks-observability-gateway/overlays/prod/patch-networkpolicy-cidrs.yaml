@@ -1,0 +1,45 @@
+# Ajustar con los CIDRs reales de producción aprobados por Redes y Ciberseguridad
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: otel-collector-gateway-netpol
+  namespace: observability-gateway
+spec:
+  ingress:
+    - from:
+        - ipBlock:
+            cidr: 10.21.0.0/16 # CIDR real del clúster AKS de Aplicaciones PROD
+        - ipBlock:
+            cidr: 10.30.0.0/16 # CIDR real de OpenShift / On-Premise PROD
+      ports:
+        - protocol: TCP
+          port: 4317
+        - protocol: TCP
+          port: 4318
+  egress:
+    # 1. CoreDNS interno del clúster AKS Observabilidad
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    # 2. Subred de Private Endpoints PROD (Blob Storage + Key Vault)
+    - to:
+        - ipBlock:
+            cidr: 10.20.4.0/24 # Reemplazar por CIDR real de snet-private-endpoints-prod
+      ports:
+        - protocol: TCP
+          port: 443
+    # 3. Proxy Corporativo / ActiveGate privado PROD (para Entra ID OIDC y Dynatrace OTLP)
+    - to:
+        - ipBlock:
+            cidr: 10.10.2.10/32 # Reemplazar por IP del Proxy corporativo o ActiveGate PROD
+      ports:
+        - protocol: TCP
+          port: 443
+        - protocol: TCP
+          port: 8080

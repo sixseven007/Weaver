@@ -1,0 +1,59 @@
+# ==============================================================================
+# NetworkPolicy estricta segmentada por CIDR (Zero Trust Egress)
+# Los CIDRs por defecto se sobrescriben en overlays/prod y overlays/qa mediante
+# patch-networkpolicy-cidrs.yaml con los rangos reales de red del banco.
+# ==============================================================================
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: otel-collector-gateway-netpol
+  namespace: observability-gateway
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: otel-collector-gateway
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    # Tráfico OTLP TLS exclusivamente desde CIDRs autorizados (AKS Apps, OpenShift, On-Premise)
+    - from:
+        - ipBlock:
+            cidr: 10.21.0.0/16 # Placeholder: CIDR AKS Aplicaciones
+        - ipBlock:
+            cidr: 10.30.0.0/16 # Placeholder: CIDR OpenShift / On-Premise
+      ports:
+        - protocol: TCP
+          port: 4317
+        - protocol: TCP
+          port: 4318
+  egress:
+    # 1. Resolución DNS interna (CoreDNS -> Azure Private DNS Zone / DNS Resolver)
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+
+    # 2. Tráfico privado directo hacia la subred de Private Endpoints (Azure Blob Storage + Key Vault)
+    - to:
+        - ipBlock:
+            cidr: 10.20.4.0/24 # Placeholder: CIDR de snet-private-endpoints
+      ports:
+        - protocol: TCP
+          port: 443
+
+    # 3. Salida controlada hacia Proxy Corporativo / ActiveGate privado (Entra ID OIDC + Dynatrace OTLP)
+    # Si NO usas Proxy y sales directo vía Azure Firewall/NAT Gateway, ajustar a la regla corporativa.
+    - to:
+        - ipBlock:
+            cidr: 10.10.2.10/32 # Placeholder: IP del Proxy Corporativo o ActiveGate privado
+      ports:
+        - protocol: TCP
+          port: 443
+        - protocol: TCP
+          port: 8080

@@ -1,0 +1,27 @@
+# ==============================================================================
+# Servicio interno en AKS de Aplicaciones para apps que envían logs vía OTLP SDK
+# Ejemplo en Deployments de apps:
+#   OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector-edge.observability-edge.svc.cluster.local:4317
+# Con internalTrafficPolicy: Local cada pod envía al agente DaemonSet de su MISMO nodo.
+# ==============================================================================
+apiVersion: v1
+kind: Service
+metadata:
+  name: otel-collector-edge
+  namespace: observability-edge
+  labels:
+    app.kubernetes.io/name: otel-collector-edge
+spec:
+  type: ClusterIP
+  internalTrafficPolicy: Local
+  selector:
+    app.kubernetes.io/name: otel-collector-edge
+  ports:
+    - name: otlp-grpc
+      port: 4317
+      targetPort: otlp-grpc
+      protocol: TCP
+    - name: otlp-http
+      port: 4318
+      targetPort: otlp-http
+      protocol: TCP

@@ -1,0 +1,10 @@
+# ==============================================================================
+# OpenTelemetry Weaver - Configuración de proyecto (.weaver.toml)
+# Auto-descubierto por `weaver registry live-check` y usado por weaver-live-check-start
+# ==============================================================================
+
+[live_check]
+# Carga automáticamente las políticas Rego en vivo (PCI-DSS, PII, DEBUG/NONE, Auditoría)
+advice_policies = "./policies/live_check"
+# Falla el pipeline ante cualquier hallazgo con nivel "violation"
+fail_on = "violation"

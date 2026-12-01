@@ -1,0 +1,15 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - ../../base
+
+configMapGenerator:
+  - name: otel-edge-env
+    literals:
+      - AKS_CLUSTER_NAME=aks-apps-qa-01
+      - DEPLOYMENT_ENV=qa
+      - OTEL_GATEWAY_ENDPOINT=otel-gateway-qa.obs.bank.internal:4317
+
+patches:
+  - path: patch-networkpolicy-gateway-cidr.yaml

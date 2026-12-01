@@ -1,0 +1,46 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: otel-collector-edge-netpol
+  namespace: observability-edge
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: otel-collector-edge
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    # Permitir OTLP desde cualquier namespace de aplicaciones del clúster AKS Apps
+    - from:
+        - namespaceSelector: {}
+      ports:
+        - protocol: TCP
+          port: 4317
+        - protocol: TCP
+          port: 4318
+  egress:
+    # 1. DNS interno del clúster
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    # 2. API Server de Kubernetes (k8sattributes)
+    - to:
+        - ipBlock:
+            cidr: 10.21.0.0/16 # Placeholder: CIDR AKS Apps / API Server privado
+      ports:
+        - protocol: TCP
+          port: 443
+    # 3. Gateway OTel en AKS Observabilidad (ILB / Private Endpoint puerto 4317 TLS)
+    - to:
+        - ipBlock:
+            cidr: 10.20.2.0/24 # Placeholder: CIDR de la subred ILB/PE del Gateway
+      ports:
+        - protocol: TCP
+          port: 4317
